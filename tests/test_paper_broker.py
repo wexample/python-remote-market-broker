@@ -306,3 +306,16 @@ def test_an_account_holding_both_sides_keeps_a_long_and_a_short_side_by_side() -
     assert {position.side: position.quantity for position in paper.read_positions()} == {PositionSide.SHORT: Decimal("1")}
     with pytest.raises(BrokerRefusalException):
         paper.place_order(market(FillSide.BUY, "1"))
+
+
+def test_a_request_received_past_its_expiry_is_refused() -> None:
+    paper, _, clock = make()
+    request = market(FillSide.BUY, "1", client_order_id="a1", expires_at=clock.now + timedelta(seconds=15))
+    clock.pass_seconds(16)
+
+    with pytest.raises(BrokerRefusalException) as refusal:
+        paper.place_order(request)
+
+    assert str(refusal.value) == "Action expired."
+    assert paper.read_order("BTC", "a1") is None
+

@@ -2,7 +2,7 @@
 
 ### A mirror
 
-Every name here is `symfony-remote-market-broker`'s: `AccountFill`, `OrderRequest`, `FillSide`, a PHP `PositionReaderInterface` being `AbstractPositionReader`. What the PHP package does not have yet was added for an engine placing orders: `AccountOrder`, `OrderStatus`, `RefusalKind`, `ActionAllowance`, `AbstractOrderReader`, `AbstractLeverageGateway`, `AbstractAllowanceReader`, `OrderType.TAKE_PROFIT_MARKET`, and on `OrderRequest` a type, a trigger price, `reduce_only`, `client_order_id` and `position_side`.
+Every name here is `symfony-remote-market-broker`'s: `AccountFill`, `OrderRequest`, `FillSide`, a PHP `PositionReaderInterface` being `AbstractPositionReader`. What the PHP package does not have yet was added for an engine placing orders: `AccountOrder`, `OrderStatus`, `RefusalKind`, `ActionAllowance`, `AbstractOrderReader`, `AbstractLeverageGateway`, `AbstractAllowanceReader`, `OrderType.TAKE_PROFIT_MARKET`, and on `OrderRequest` a type, a trigger price, `reduce_only`, `client_order_id`, `position_side` and `expires_at`.
 
 ### Layout
 

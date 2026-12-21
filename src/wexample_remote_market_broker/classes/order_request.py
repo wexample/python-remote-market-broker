@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 
 from wexample_helpers.classes.base_class import BaseClass
@@ -28,9 +29,15 @@ class OrderRequest(BaseClass):
     of the answer to this request. `reduce_only` asks the broker never to let it
     open or grow a position. `position_side` says which side it trades on an
     account holding a long and a short side by side; none on one holding their
-    sum."""
+    sum.
+
+    `expires_at` is until when the request may still be taken: a broker that
+    receives it later refuses it. What lets a sender left without an answer say,
+    once that moment is past and the broker still knows nothing of the order,
+    that it never will."""
 
     client_order_id: str | None = public_field(default=None, description="The sender's own name for the order.")
+    expires_at: datetime | None = public_field(default=None, description="Until when the broker may still take it.")
     kind: MarketKind = public_field(default=MarketKind.SPOT, description="The kind of market it is placed on.")
     position_side: PositionSide | None = public_field(
         default=None, description="The side it trades, on an account holding both side by side."

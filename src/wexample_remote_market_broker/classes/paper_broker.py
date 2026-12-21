@@ -50,6 +50,7 @@ NOT_MODIFIABLE = "Cannot modify canceled or filled order."
 RATE_LIMITED = "Too many cumulative requests sent for cumulative volume traded."
 REDUCE_ONLY = "Reduce only order would increase position."
 INVALID_TRIGGER = "Invalid TP/SL price."
+EXPIRED = "Action expired."
 REPLACED = "replaced"
 CANCELLED = "cancelled"
 NOT_FILLED_WHOLE = "not filled whole"
@@ -307,6 +308,8 @@ class PaperBroker(
     def _accepted(self, state: PaperAccountState, request: OrderRequest) -> dict[str, Any]:
         """The order a request makes, once nothing refuses it: its market's smallest order, a trigger its price
         has not passed."""
+        if request.expires_at is not None and self.clock() > request.expires_at:
+            raise BrokerRefusalException(message=EXPIRED)
         price = self._price(request.symbol)
         position_side = None if request.position_side is None else request.position_side.value
         self._book(request.symbol, position_side)

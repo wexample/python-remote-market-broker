@@ -26,6 +26,8 @@ An `OrderRequest` is so much of a symbol bought or sold: now (`OrderType.MARKET`
 
 `client_order_id` is the sender's own name for the order: what it is read back by, whatever became of the answer. Give one to every order.
 
+`expires_at` is until when the request may still be taken: a broker receiving it later refuses it. A sender left without an answer can then say, once that moment is past and the broker still knows nothing of the order, that it never will — and only then send another.
+
 How a call to `AbstractOrderGateway` ends is the contract:
 
 - it returns: done — an `AccountOrder` says how the order stands (`OrderStatus`: `open`, `filled`, `cancelled`, `refused`);
