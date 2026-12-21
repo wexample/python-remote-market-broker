@@ -10,6 +10,14 @@ Every name here is `symfony-remote-market-broker`'s: `AccountFill`, `OrderReques
 - src/wexample_remote_market_broker/enums, src/wexample_remote_market_broker/exception.
 - src/wexample_remote_market_broker/helper/amount.py: what makes an amount a `Decimal`, and writes it back as a broker would.
 
+### Hyperliquid
+
+src/wexample_remote_market_broker/classes/hyperliquid_broker.py asks two addresses: `/info`, readings by the account's address, and `/exchange`, actions signed by src/wexample_remote_market_broker/classes/hyperliquid_signer.py. `_info()` weighs a reading before it leaves; `_act()` signs, sends, and raises a refusal only where Hyperliquid answered no.
+
+The signature is the SDK's own (`sign_l1_action`), and the actions are built here, their keys in the SDK's order: Hyperliquid hashes an action as it is packed, key after key. tests/test_hyperliquid_signing.py packs each action beside the SDK's and compares the bytes, and reads the signer back from a signature; it runs where the SDK is installed and is skipped elsewhere. tests/test_hyperliquid_broker.py needs no SDK: a scripted Hyperliquid answers with the shape of the real answers, a `triggered` stop among them.
+
+A market's number in an action is its place on its exchange, delisted ones counted, a builders' exchange starting at 110 000 and each next one 10 000 further: `_list_markets()` keeps it with the market, for an hour.
+
 ### The paper account
 
 src/wexample_remote_market_broker/classes/paper_broker.py keeps its account as plain data (`PaperAccountState`): each public method loads it from the ledger, looks at the resting orders against the prices now (`_settle`), does what was asked, and saves it — whatever it ends as, a refusal included: the orders set off on the way are kept.

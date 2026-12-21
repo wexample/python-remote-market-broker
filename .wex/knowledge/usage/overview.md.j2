@@ -49,6 +49,31 @@ It refuses what a broker refuses, in Hyperliquid's words: an order under its mar
 
 Its state is kept by a ledger (`AbstractPaperLedger`): in memory by default (`InMemoryPaperLedger`); an app stores `PaperAccountState.to_dict()` where it likes.
 
+## Hyperliquid
+
+`HyperliquidBroker` is an account's perpetuals at Hyperliquid, on its main exchange and on the builders' (`dexes`, `("", "xyz")` unless said): every capability above but the balance. It is a wexample-api gateway and a wexample-remote remote (`market_broker_hyperliquid`): each request goes through its `transport`.
+
+```python
+broker = HyperliquidBroker(
+    address="0x…",                                   # the account: what is read
+    signer=HyperliquidSigner(private_key="0x…"),     # what signs its actions; needs the `hyperliquid` extra
+    transport=ReportingTransport(remote_key=HyperliquidBroker.KEY, reporter=reporter),
+)
+```
+
+Without a `signer` it is an account read: every action raises `BrokerNotConfiguredException` and nothing is sent — no key is there to sign with. The key is an account's own, or an API wallet's the account approved, which trades and can neither transfer nor withdraw; it is kept out of everything the objects print of themselves.
+
+What it does with the contract:
+
+- **Names.** An order is named after its `client_order_id` — 32 hexadecimal characters, Hyperliquid's `cloid` — and read back by it (`read_order`); a name Hyperliquid never heard of is `None`. Its fills carry that name too.
+- **Expiry.** `OrderRequest.expires_at` is signed into the action: past it, Hyperliquid refuses it.
+- **At the market.** A limit taken at once or dropped, priced `slippage` (5 %) off the mid, as Hyperliquid's own interface sends it. What the book did not take comes back `cancelled`, with what was filled.
+- **Waiting for a trigger.** A stop or a target is a market order once set off, bounded `trigger_slippage` (0.5 %) past its trigger. Set off, Hyperliquid says it `triggered`, whatever it then traded: what was filled of it is read from the account's fills, and one that found no taker within `triggered_grace` is `cancelled`.
+- **Refusals.** Hyperliquid's own words, with what they mean: `rate_limited` for an account past its allowance of actions, `gone` for an order taken off or replaced that is no longer there. An answer that did not come, or cannot be read, is no refusal.
+- **Weight.** Hyperliquid allows an address 1200 a minute, most readings weighing 20. The account asks within `weight_per_minute` (600) — the processes of one address share its allowance, each given its share — and fails a reading past it. Actions are never held back.
+
+Prices are put on what Hyperliquid takes — five significant figures, no more decimals than six less the market's size decimals —; a size its market does not count is refused before anything is sent.
+
 ## Testing against a broker that fails
 
 `FakeBroker` gives every reading from memory: set its `prices`, `markets`, `fees`, or make it `unreachable`.

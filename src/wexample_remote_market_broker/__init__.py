@@ -22,6 +22,8 @@ from wexample_remote_market_broker.classes.broker_capabilities import BrokerCapa
 from wexample_remote_market_broker.classes.broker_fees import BrokerFees
 from wexample_remote_market_broker.classes.fake_broker import FakeBroker
 from wexample_remote_market_broker.classes.faulty_broker import FaultyBroker
+from wexample_remote_market_broker.classes.hyperliquid_broker import HyperliquidBroker
+from wexample_remote_market_broker.classes.hyperliquid_signer import HyperliquidSigner
 from wexample_remote_market_broker.classes.in_memory_paper_ledger import InMemoryPaperLedger
 from wexample_remote_market_broker.classes.listed_market import ListedMarket
 from wexample_remote_market_broker.classes.order_request import OrderRequest
@@ -66,6 +68,8 @@ __all__ = [
     "FakeBroker",
     "FaultyBroker",
     "FillSide",
+    "HyperliquidBroker",
+    "HyperliquidSigner",
     "InMemoryPaperLedger",
     "ListedMarket",
     "MarginMode",
