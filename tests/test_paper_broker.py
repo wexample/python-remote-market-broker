@@ -319,3 +319,24 @@ def test_a_request_received_past_its_expiry_is_refused() -> None:
     assert str(refusal.value) == "Action expired."
     assert paper.read_order("BTC", "a1") is None
 
+
+def test_an_account_never_opened_is_made_to_hold_what_it_held_before() -> None:
+    from wexample_remote_market_broker.classes.account_position import AccountPosition
+
+    paper, source, _ = make()
+
+    seeded = paper.seed([
+        AccountPosition(symbol="BTC", side=PositionSide.LONG, quantity="0.5", currency_code="USD", entry_price="90"),
+        AccountPosition(symbol="BTC", side=PositionSide.LONG, quantity="0.5", currency_code="USD", entry_price="110"),
+        AccountPosition(symbol="ETH", side=PositionSide.SHORT, quantity="4", currency_code="USD", entry_price="12"),
+    ])
+
+    assert seeded
+    held = {position.symbol: (position.side, position.quantity, position.entry_price) for position in paper.read_positions()}
+    assert held == {"BTC": (PositionSide.LONG, Decimal("1"), Decimal("100")), "ETH": (PositionSide.SHORT, Decimal("4"), Decimal("12"))}
+    assert paper.read_balance().available == Decimal("1000")
+    # Opened now: asked again, it is left as it is.
+    paper.place_order(market(FillSide.SELL, "1"))
+    assert not paper.seed([AccountPosition(symbol="BTC", side=PositionSide.LONG, quantity="9", currency_code="USD", entry_price="1")])
+    assert [position.symbol for position in paper.read_positions()] == ["ETH"]
+

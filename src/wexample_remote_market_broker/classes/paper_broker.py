@@ -126,6 +126,30 @@ class PaperBroker(
         """The broker simulated, then `_paper`: `hyperliquid_paper`."""
         return self.source.get_name() + self.SUFFIX
 
+    def seed(self, positions: list[AccountPosition]) -> bool:
+        """An account never opened here made to hold what it held before it was
+        simulated here — each position at its entry price —, its cash what it
+        starts with. Whether it was: one already opened is left as it is."""
+        if self.ledger.load(self.account) is not None:
+            return False
+        state = PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
+        for position in positions:
+            book = self._book(position.symbol, position.side.value)
+            held = Decimal(state.positions.get(book, {}).get("quantity", "0"))
+            entry = Decimal(state.positions.get(book, {}).get("entry_price", "0"))
+            total = held + position.signed_quantity()
+            if total == 0:
+                state.positions.pop(book, None)
+                continue
+            # Several of one market are one position there: their average, as a broker would hold it.
+            price = position.entry_price or Decimal(0)
+            state.positions[book] = {
+                "quantity": plain(total),
+                "entry_price": plain((abs(held) * entry + position.quantity * price) / (abs(held) + position.quantity) if (held >= 0) == (position.signed_quantity() >= 0) else price),
+            }
+        self.ledger.save(self.account, state)
+        return True
+
     # Orders. Each is written back whatever it ends as: an action refused still found the resting orders set
     # off by the prices it was asked at, and those are kept.
 

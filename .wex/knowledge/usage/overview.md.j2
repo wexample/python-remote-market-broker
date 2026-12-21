@@ -47,7 +47,7 @@ An order at the market is executed at once at the price read. One waiting for a 
 
 It refuses what a broker refuses, in Hyperliquid's words: an order under its market's smallest, a trigger its price has already passed, an order that only reduces with nothing to reduce, a leverage past the market's most. Set `allowance` and it counts its actions, one more earned by unit of currency traded, and past them takes one every ten seconds. Set `liquidity` for a market and an order there is filled in pieces. `position_mode=PositionMode.HEDGE` keeps a long and a short side by side.
 
-Its state is kept by a ledger (`AbstractPaperLedger`): in memory by default (`InMemoryPaperLedger`); an app stores `PaperAccountState.to_dict()` where it likes.
+Its state is kept by a ledger (`AbstractPaperLedger`): in memory by default (`InMemoryPaperLedger`); an app stores `PaperAccountState.to_dict()` where it likes. `seed(positions)` makes an account never opened hold what it held before it was simulated here; one already opened is left as it is.
 
 ## Hyperliquid
 
