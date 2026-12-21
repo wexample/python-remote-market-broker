@@ -2,6 +2,6 @@ domain: remote-market-broker.wex
 global:
   name: remote_market_broker
   type: python-package
-  version: 1.0.0
+  version: 1.0.1
 wex:
   version: 6.0.188
