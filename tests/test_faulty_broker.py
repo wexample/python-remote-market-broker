@@ -70,3 +70,14 @@ def test_a_fault_scripted_for_several_calls_lasts_as_many() -> None:
         with pytest.raises(BrokerException):
             faulty.read_positions()
     assert faulty.read_positions() == []
+
+
+def test_a_fault_may_let_the_first_calls_through() -> None:
+    faulty = make().refuse("place_order", "Insufficient margin.", skip=2)
+
+    assert faulty.place_order(buy("a")).status is OrderStatus.FILLED
+    assert faulty.place_order(buy("b")).status is OrderStatus.FILLED
+    with pytest.raises(BrokerRefusalException):
+        faulty.place_order(buy("c"))
+    assert faulty.place_order(buy("d")).status is OrderStatus.FILLED
+

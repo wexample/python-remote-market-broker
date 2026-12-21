@@ -65,21 +65,22 @@ class FaultyBroker(
       lost — an order placed that its sender knows nothing of.
 
     Each fault is used up by the calls it was scripted for, in the order they
-    were scripted."""
+    were scripted; `skip` lets as many calls through first — the third order
+    refused, not the first."""
 
     broker: Any = public_field(description="The broker every call goes through to.")
     calls: list[str] = public_field(factory=list, description="The methods called, in order: what a test counts.")
     faults: list[dict[str, Any]] = public_field(factory=list, description="The faults scripted and not yet used up.")
 
-    def fail(self, method: str, after: bool = False, times: int = 1, message: str = "The broker is out of reach.") -> FaultyBroker:
-        """The next `times` calls of `method` fail without an answer: before reaching the broker, or — `after` —
-        once the broker has done what was asked."""
-        self.faults.append({"method": method, "after": after, "times": times, "exception": lambda: BrokerException(message=message)})
+    def fail(self, method: str, after: bool = False, times: int = 1, message: str = "The broker is out of reach.", skip: int = 0) -> FaultyBroker:
+        """The next `times` calls of `method` — past the first `skip` — fail without an answer: before reaching
+        the broker, or — `after` — once the broker has done what was asked."""
+        self.faults.append({"method": method, "after": after, "times": times, "skip": skip, "exception": lambda: BrokerException(message=message)})
         return self
 
-    def refuse(self, method: str, message: str, kind: RefusalKind = RefusalKind.OTHER, times: int = 1) -> FaultyBroker:
-        """The next `times` calls of `method` are refused by the broker, in those words."""
-        self.faults.append({"method": method, "after": False, "times": times, "exception": lambda: BrokerRefusalException(message=message, kind=kind)})
+    def refuse(self, method: str, message: str, kind: RefusalKind = RefusalKind.OTHER, times: int = 1, skip: int = 0) -> FaultyBroker:
+        """The next `times` calls of `method` — past the first `skip` — are refused by the broker, in those words."""
+        self.faults.append({"method": method, "after": False, "times": times, "skip": skip, "exception": lambda: BrokerRefusalException(message=message, kind=kind)})
         return self
 
     def get_name(self) -> str:
@@ -137,6 +138,9 @@ class FaultyBroker(
         self.calls.append(method)
         fault = next((fault for fault in self.faults if fault["method"] == method), None)
         if fault is None:
+            return call()
+        if fault["skip"] > 0:
+            fault["skip"] -= 1
             return call()
         fault["times"] -= 1
         if fault["times"] <= 0:
