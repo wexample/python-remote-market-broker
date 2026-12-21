@@ -72,6 +72,8 @@ What it does with the contract:
 - **Refusals.** Hyperliquid's own words, with what they mean: `rate_limited` for an account past its allowance of actions, `gone` for an order taken off or replaced that is no longer there. An answer that did not come, or cannot be read, is no refusal.
 - **Weight.** Hyperliquid allows an address 1200 a minute, most readings weighing 20. The account asks within `weight_per_minute` (600) — the processes of one address share its allowance, each given its share — and fails a reading past it. Actions are never held back.
 
+An exchange's prices are kept `prices_seconds` (one second): an order sized at a price and bounded off it asks once, and so does a simulated account looking at its resting orders each time it is asked something.
+
 Prices are put on what Hyperliquid takes — five significant figures, no more decimals than six less the market's size decimals —; a size its market does not count is refused before anything is sent.
 
 ## Testing against a broker that fails

@@ -137,6 +137,7 @@ class HyperliquidBroker(
         default=(HYPERLIQUID_MAIN_DEX, HYPERLIQUID_BUILDER_DEX),
         description="The exchanges the account is read and traded on: the main one, named by nothing, and builders' by their name.",
     )
+    prices_seconds: float = public_field(default=1.0, description="How long an exchange's prices are kept before they are read again.")
     signer: Any = public_field(default=None, description="What signs its actions (HyperliquidSigner); none, an account read only.")
     slippage: Decimal = public_field(default=Decimal("0.05"), converter=decimal_amount, description="How far off the mid an order at the market may be filled, a share of it.")
     trigger_slippage: Decimal = public_field(
@@ -148,6 +149,7 @@ class HyperliquidBroker(
     _markets: dict[str, dict[str, Any]] = private_field(factory=dict, description="Its markets, by symbol: their number there, their decimals, as listed.")
     _markets_at: float | None = private_field(default=None, description="When they were listed.")
     _nonce: int = private_field(default=0, description="The last nonce an action was signed with.")
+    _prices: dict[str, tuple[float, dict[str, Any]]] = private_field(factory=dict, description="Each exchange's prices as last read, and when.")
     _weight: float | None = private_field(default=None, description="What its readings may still weigh now.")
     _weight_at: float = private_field(default=0.0, description="When that was counted.")
 
@@ -491,7 +493,14 @@ class HyperliquidBroker(
         self._markets_at = stamp
 
     def _mids(self, dex: str) -> dict[str, Any]:
-        return self._info({"type": "allMids", **self._dex(dex)})
+        """An exchange's prices, kept a moment: an order sized at a price and bounded off it asks once, and
+        so does a simulated account looking at its resting orders at each thing it is asked."""
+        stamp = self.clock().timestamp()
+        known = self._prices.get(dex)
+        if known is None or not 0 <= stamp - known[0] < self.prices_seconds:
+            known = (stamp, self._info({"type": "allMids", **self._dex(dex)}))
+            self._prices[dex] = known
+        return known[1]
 
     def _leverage(self, symbol: str) -> dict[str, Any]:
         """How a market is set for the account — its leverage, and the margin it is held

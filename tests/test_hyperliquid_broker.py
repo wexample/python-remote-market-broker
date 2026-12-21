@@ -524,6 +524,25 @@ def test_several_markets_prices_are_one_answer_by_exchange() -> None:
         broker.read_price("DOGE")
 
 
+def test_an_exchange_s_prices_are_kept_a_moment_then_read_again() -> None:
+    broker, hyperliquid, _, clock = make()
+
+    broker.read_price("BTC")
+    broker.read_prices(["BTC", "ETH"])
+    broker.read_price("xyz:GOLD")
+    clock.now += timedelta(milliseconds=900)
+    broker.read_price("ETH")
+    assert [payload.get("dex") for payload in hyperliquid.readings("allMids")] == [None, "xyz"]
+
+    clock.now += timedelta(milliseconds=200)
+    MIDS[""]["BTC"] = "100001.5"
+    try:
+        assert broker.read_price("BTC") == Decimal("100001.5")
+    finally:
+        MIDS[""]["BTC"] = "100000.5"
+    assert len(hyperliquid.readings("allMids")) == 3
+
+
 def test_its_allowance_its_fees_and_a_market_s_leverage_are_read() -> None:
     broker, hyperliquid, _, _ = make()
     hyperliquid.info["userRateLimit"] = {"cumVlm": "18914.2", "nRequestsUsed": 24509, "nRequestsCap": 28914, "nRequestsSurplus": 0}
@@ -546,7 +565,7 @@ def test_its_allowance_its_fees_and_a_market_s_leverage_are_read() -> None:
 
 
 def test_its_readings_stay_within_its_share_of_what_its_address_may_ask() -> None:
-    broker, hyperliquid, _, clock = make(weight_per_minute=42)
+    broker, hyperliquid, _, clock = make(weight_per_minute=42, prices_seconds=0.0)
     hyperliquid.info["userRateLimit"] = {"nRequestsUsed": 1, "nRequestsCap": 2}
 
     broker.read_allowance()
