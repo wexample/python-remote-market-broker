@@ -543,6 +543,21 @@ def test_an_exchange_s_prices_are_kept_a_moment_then_read_again() -> None:
     assert len(hyperliquid.readings("allMids")) == 3
 
 
+def test_its_fees_are_kept_an_hour() -> None:
+    broker, hyperliquid, _, clock = make()
+    hyperliquid.info["userFees"] = {"userAddRate": "0.00015", "userCrossRate": "0.00045"}
+
+    for _ in range(5):
+        assert broker.read_fees(MarketKind.PERPETUAL).taker_rate == Decimal("0.00045")
+    clock.now += timedelta(minutes=59)
+    broker.read_fees(MarketKind.PERPETUAL)
+    assert len(hyperliquid.readings("userFees")) == 1
+
+    clock.now += timedelta(minutes=2)
+    broker.read_fees(MarketKind.PERPETUAL)
+    assert len(hyperliquid.readings("userFees")) == 2
+
+
 def test_its_allowance_its_fees_and_a_market_s_leverage_are_read() -> None:
     broker, hyperliquid, _, _ = make()
     hyperliquid.info["userRateLimit"] = {"cumVlm": "18914.2", "nRequestsUsed": 24509, "nRequestsCap": 28914, "nRequestsSurplus": 0}

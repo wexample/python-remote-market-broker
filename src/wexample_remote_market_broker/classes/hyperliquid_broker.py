@@ -151,6 +151,7 @@ class HyperliquidBroker(
     # How long the markets listed are kept, and how a market is set for the account.
     MARKETS_SECONDS: ClassVar[float] = 3600.0
     LEVERAGE_SECONDS: ClassVar[float] = 5.0
+    FEES_SECONDS: ClassVar[float] = 3600.0
     address: str | None = public_field(default=None, description="The account's address: what is read.")
     base_url: str | None = public_field(default=HYPERLIQUID_URL, description="Hyperliquid's API.")
     clock: Callable[[], datetime] = public_field(factory=lambda: (lambda: datetime.now(UTC)), description="What time it is.")
@@ -166,6 +167,7 @@ class HyperliquidBroker(
     )
     triggered_grace: float = public_field(default=10.0, description="How long, in seconds, an order set off is waited for to be filled before what is left of it is said dropped.")
     weight_per_minute: int = public_field(default=600, description="What this account's readings may weigh a minute, of the 1200 Hyperliquid allows its address.")
+    _fees: tuple[float, BrokerFees] | None = private_field(default=None, description="The account's rates as last read, and when.")
     _leverages: dict[str, tuple[float, dict[str, Any]]] = private_field(factory=dict, description="How its markets are set, as last read, and when.")
     _markets: dict[str, dict[str, Any]] = private_field(factory=dict, description="Its markets, by symbol: their number there, their decimals, as listed.")
     _markets_at: float | None = private_field(default=None, description="When they were listed.")
@@ -275,10 +277,14 @@ class HyperliquidBroker(
         )
 
     def read_fees(self, kind: MarketKind) -> BrokerFees:
+        """The account's own rates, kept an hour: a simulated account on this one asks them at each fill."""
         if kind is not MarketKind.PERPETUAL:
             raise BrokerException(message=f"Hyperliquid's {kind.value} markets are not traded from here.")
-        fees = self._info({"type": "userFees", "user": self._account()})
-        return BrokerFees(maker_rate=fees["userAddRate"], taker_rate=fees["userCrossRate"], currency_code=HYPERLIQUID_CURRENCY)
+        stamp = self.clock().timestamp()
+        if self._fees is None or not 0 <= stamp - self._fees[0] < self.FEES_SECONDS:
+            fees = self._info({"type": "userFees", "user": self._account()})
+            self._fees = (stamp, BrokerFees(maker_rate=fees["userAddRate"], taker_rate=fees["userCrossRate"], currency_code=HYPERLIQUID_CURRENCY))
+        return self._fees[1]
 
     def read_fills(self, date_from: datetime, date_to: datetime | None = None) -> list[AccountFill]:
         """`HYPERLIQUID_FILLS_PAGE` fills an answer: a full one asks for the next, from

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
@@ -68,6 +68,8 @@ from wexample_remote_market_broker.exception.broker_refusal_exception import (
     BrokerRefusalException,
 )
 from wexample_remote_market_broker.helper.amount import decimal_amount, plain
+
+T = TypeVar("T")
 
 # What the broker simulated says of an order it no longer holds, and of what it refuses: Hyperliquid's own words,
 # so that what reads a refusal reads the same one on paper.
@@ -159,50 +161,48 @@ class PaperBroker(
         return price <= trigger if sells else price >= trigger
 
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
-        state = self._open()
-        try:
+        def work(state: PaperAccountState) -> None:
             self._act(state)
             order = self._resting(state, client_order_id, external_id)
             if order is None:
                 raise BrokerRefusalException(message=GONE, kind=RefusalKind.GONE)
             self._end(order, CANCELLED)
-        finally:
-            self._save(state)
+
+        self._acting(work)
 
     def get_name(self) -> str:
         """The broker simulated, then `_paper`: `hyperliquid_paper`."""
         return self.source.get_name() + self.SUFFIX
 
     def modify_order(self, symbol: str, client_order_id: str, request: OrderRequest) -> AccountOrder:
-        state = self._open()
-        try:
+        def work(state: PaperAccountState) -> AccountOrder:
             self._act(state)
             old = self._resting(state, client_order_id, None)
             if old is None:
                 raise BrokerRefusalException(message=NOT_MODIFIABLE, kind=RefusalKind.GONE)
             # Refused, the old one rests as it was: nothing is taken off before the new one is accepted.
-            order = self._accepted(state, request)
+            order = self._accepted(state, request, self._price(request.symbol))
             self._end(old, REPLACED)
             state.orders[order["external_id"]] = order
             return self._order_of(order)
-        finally:
-            self._save(state)
 
-    # Orders. Each is written back whatever it ends as: an action refused still found the resting orders set
-    # off by the prices it was asked at, and those are kept.
+        return self._acting(work)
+
     def place_order(self, request: OrderRequest) -> AccountOrder:
-        state = self._open()
-        try:
+        def work(state: PaperAccountState) -> AccountOrder:
             self._act(state)
-            order = self._accepted(state, request)
+            # What the source is asked, asked before anything is written: out of reach, nothing is.
+            price = self._price(request.symbol)
+            fees = self.read_fees(self.kind)
+            order = self._accepted(state, request, price)
             state.orders[order["external_id"]] = order
             if request.type is OrderType.MARKET:
-                self._execute(state, order, self._price(request.symbol))
+                self._execute(state, order, price, fees)
                 if order["status"] == OrderStatus.OPEN.value:
                     self._end(order, NOT_FILLED_WHOLE)
             return self._order_of(order)
-        finally:
-            self._save(state)
+
+        return self._acting(work)
 
     def read_allowance(self) -> ActionAllowance:
         state = self._read()
@@ -302,23 +302,21 @@ class PaperBroker(
         return True
 
     def set_leverage(self, symbol: str, leverage: int) -> None:
-        state = self._open()
-        try:
+        def work(state: PaperAccountState) -> None:
             self._act(state)
             market = self._market(symbol)
             most = [self.read_capabilities().max_leverage] + ([market.max_leverage] if market is not None and market.max_leverage is not None else [])
             if leverage < 1 or leverage > min(most):
                 raise BrokerRefusalException(message=f"Invalid leverage value: {leverage}.")
             state.leverages[symbol] = leverage
-        finally:
-            self._save(state)
 
-    def _accepted(self, state: PaperAccountState, request: OrderRequest) -> dict[str, Any]:
-        """The order a request makes, once nothing refuses it: its market's smallest order, a trigger its price
-        has not passed."""
+        self._acting(work)
+
+    def _accepted(self, state: PaperAccountState, request: OrderRequest, price: Decimal) -> dict[str, Any]:
+        """The order a request makes at that price, once nothing refuses it: its market's smallest order, a
+        trigger its price has not passed."""
         if request.expires_at is not None and self.clock() > request.expires_at:
             raise BrokerRefusalException(message=EXPIRED)
-        price = self._price(request.symbol)
         position_side = None if request.position_side is None else request.position_side.value
         self._book(request.symbol, position_side)
         market = self._market(request.symbol)
@@ -346,6 +344,19 @@ class PaperBroker(
             state.sequence -= 1
             raise BrokerRefusalException(message=INVALID_TRIGGER)
         return order
+
+    def _acting(self, work: Callable[[PaperAccountState], T]) -> T:
+        """An action on the account. What it did is kept; so is a refusal — the action is counted, and the
+        resting orders the prices set off on the way are executed. A source out of reach midway keeps
+        nothing: an order is never left half made."""
+        state = self._open()
+        try:
+            result = work(state)
+        except BrokerRefusalException:
+            self._save(state)
+            raise
+        self._save(state)
+        return result
 
     def _act(self, state: PaperAccountState) -> None:
         """One action counted. Past what the account may send, refused unless the last one is `PACE_SECONDS`
@@ -382,9 +393,9 @@ class PaperBroker(
         order["reason"] = reason
         order["date_updated"] = self.clock().isoformat()
 
-    def _execute(self, state: PaperAccountState, order: dict[str, Any], price: Decimal) -> None:
-        """What the market takes of an order now, at that price: its position moved, its fee paid, a fill
-        written. An order that only reduces is cut to what it may reduce, and ends with nothing left to."""
+    def _execute(self, state: PaperAccountState, order: dict[str, Any], price: Decimal, fees: BrokerFees) -> None:
+        """What the market takes of an order now, at that price: its position moved, its fee paid — at those
+        fees, read before anything moved —, a fill written. An order that only reduces is cut to what it may reduce, and ends with nothing left to."""
         book = self._book(order["symbol"], order["position_side"])
         held = Decimal(state.positions.get(book, {}).get("quantity", "0"))
         buys = order["side"] == FillSide.BUY.value
@@ -418,7 +429,7 @@ class PaperBroker(
             state.positions.pop(book, None)
         else:
             state.positions[book] = {"quantity": plain(total), "entry_price": plain(entry)}
-        fee = self.read_fees(self.kind).of(price * take, take)
+        fee = fees.of(price * take, take)
         state.cash += (realized or Decimal(0)) - fee
         state.volume += price * take
         state.sequence += 1
@@ -525,11 +536,22 @@ class PaperBroker(
             prices = self.source.read_prices(sorted({order["symbol"] for order in resting}))
         except BrokerException:
             return
+        fees: BrokerFees | None = None
         for order in resting:
+            if order["trigger_price"] is None:
+                # An order at the market resting: one an older version left half made, its source out of reach
+                # midway. Ended as it would have been — what the market did not take of it, dropped.
+                self._end(order, NOT_FILLED_WHOLE)
+                continue
             price = prices.get(order["symbol"])
             if price is None:
                 continue
             price = decimal_amount(price, "price")
             if order["triggered"] or self._reached(order, price):
+                if fees is None:
+                    try:
+                        fees = self.read_fees(self.kind)
+                    except BrokerException:
+                        return
                 order["triggered"] = True
-                self._execute(state, order, price)
+                self._execute(state, order, price, fees)
