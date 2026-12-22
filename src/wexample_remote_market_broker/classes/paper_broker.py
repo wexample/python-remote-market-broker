@@ -9,18 +9,40 @@ from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
 
-from wexample_remote_market_broker.classes.abstract_account_balance_reader import AbstractAccountBalanceReader
-from wexample_remote_market_broker.classes.abstract_allowance_reader import AbstractAllowanceReader
-from wexample_remote_market_broker.classes.abstract_capability_reader import AbstractCapabilityReader
+from wexample_remote_market_broker.classes.abstract_account_balance_reader import (
+    AbstractAccountBalanceReader,
+)
+from wexample_remote_market_broker.classes.abstract_allowance_reader import (
+    AbstractAllowanceReader,
+)
+from wexample_remote_market_broker.classes.abstract_capability_reader import (
+    AbstractCapabilityReader,
+)
 from wexample_remote_market_broker.classes.abstract_fee_reader import AbstractFeeReader
-from wexample_remote_market_broker.classes.abstract_fill_reader import AbstractFillReader
-from wexample_remote_market_broker.classes.abstract_leverage_gateway import AbstractLeverageGateway
-from wexample_remote_market_broker.classes.abstract_market_list_reader import AbstractMarketListReader
-from wexample_remote_market_broker.classes.abstract_order_gateway import AbstractOrderGateway
-from wexample_remote_market_broker.classes.abstract_order_reader import AbstractOrderReader
-from wexample_remote_market_broker.classes.abstract_paper_ledger import AbstractPaperLedger
-from wexample_remote_market_broker.classes.abstract_position_reader import AbstractPositionReader
-from wexample_remote_market_broker.classes.abstract_price_reader import AbstractPriceReader
+from wexample_remote_market_broker.classes.abstract_fill_reader import (
+    AbstractFillReader,
+)
+from wexample_remote_market_broker.classes.abstract_leverage_gateway import (
+    AbstractLeverageGateway,
+)
+from wexample_remote_market_broker.classes.abstract_market_list_reader import (
+    AbstractMarketListReader,
+)
+from wexample_remote_market_broker.classes.abstract_order_gateway import (
+    AbstractOrderGateway,
+)
+from wexample_remote_market_broker.classes.abstract_order_reader import (
+    AbstractOrderReader,
+)
+from wexample_remote_market_broker.classes.abstract_paper_ledger import (
+    AbstractPaperLedger,
+)
+from wexample_remote_market_broker.classes.abstract_position_reader import (
+    AbstractPositionReader,
+)
+from wexample_remote_market_broker.classes.abstract_price_reader import (
+    AbstractPriceReader,
+)
 from wexample_remote_market_broker.classes.account_balance import AccountBalance
 from wexample_remote_market_broker.classes.account_fill import AccountFill
 from wexample_remote_market_broker.classes.account_order import AccountOrder
@@ -28,7 +50,9 @@ from wexample_remote_market_broker.classes.account_position import AccountPositi
 from wexample_remote_market_broker.classes.action_allowance import ActionAllowance
 from wexample_remote_market_broker.classes.broker_capabilities import BrokerCapabilities
 from wexample_remote_market_broker.classes.broker_fees import BrokerFees
-from wexample_remote_market_broker.classes.in_memory_paper_ledger import InMemoryPaperLedger
+from wexample_remote_market_broker.classes.in_memory_paper_ledger import (
+    InMemoryPaperLedger,
+)
 from wexample_remote_market_broker.classes.listed_market import ListedMarket
 from wexample_remote_market_broker.classes.order_request import OrderRequest
 from wexample_remote_market_broker.classes.paper_account_state import PaperAccountState
@@ -40,7 +64,9 @@ from wexample_remote_market_broker.enums.position_mode import PositionMode
 from wexample_remote_market_broker.enums.position_side import PositionSide
 from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
-from wexample_remote_market_broker.exception.broker_refusal_exception import BrokerRefusalException
+from wexample_remote_market_broker.exception.broker_refusal_exception import (
+    BrokerRefusalException,
+)
 from wexample_remote_market_broker.helper.amount import decimal_amount, plain
 
 # What the broker simulated says of an order it no longer holds, and of what it refuses: Hyperliquid's own words,
@@ -100,7 +126,6 @@ class PaperBroker(
     KEPT: ClassVar[int] = 2000
     # Past its allowance, how long an account waits between two actions.
     PACE_SECONDS: ClassVar[float] = 10.0
-
     account: str = public_field(default="default", description="The name its state is kept under in the ledger.")
     allowance: int | None = public_field(
         default=None,
@@ -122,50 +147,15 @@ class PaperBroker(
     source: Any = public_field(description="The broker simulated: its prices, and its fees, markets and capabilities if it offers them.")
     starting_cash: Decimal = public_field(default=Decimal(1000), converter=decimal_amount, description="What the account opens with.")
 
-    def get_name(self) -> str:
-        """The broker simulated, then `_paper`: `hyperliquid_paper`."""
-        return self.source.get_name() + self.SUFFIX
-
-    def seed(self, positions: list[AccountPosition]) -> bool:
-        """An account never opened here made to hold what it held before it was
-        simulated here — each position at its entry price —, its cash what it
-        starts with. Whether it was: one already opened is left as it is."""
-        if self.ledger.load(self.account) is not None:
-            return False
-        state = PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
-        for position in positions:
-            book = self._book(position.symbol, position.side.value)
-            held = Decimal(state.positions.get(book, {}).get("quantity", "0"))
-            entry = Decimal(state.positions.get(book, {}).get("entry_price", "0"))
-            total = held + position.signed_quantity()
-            if total == 0:
-                state.positions.pop(book, None)
-                continue
-            # Several of one market are one position there: their average, as a broker would hold it.
-            price = position.entry_price or Decimal(0)
-            state.positions[book] = {
-                "quantity": plain(total),
-                "entry_price": plain((abs(held) * entry + position.quantity * price) / (abs(held) + position.quantity) if (held >= 0) == (position.signed_quantity() >= 0) else price),
-            }
-        self.ledger.save(self.account, state)
-        return True
-
-    # Orders. Each is written back whatever it ends as: an action refused still found the resting orders set
-    # off by the prices it was asked at, and those are kept.
-
-    def place_order(self, request: OrderRequest) -> AccountOrder:
-        state = self._open()
-        try:
-            self._act(state)
-            order = self._accepted(state, request)
-            state.orders[order["external_id"]] = order
-            if request.type is OrderType.MARKET:
-                self._execute(state, order, self._price(request.symbol))
-                if order["status"] == OrderStatus.OPEN.value:
-                    self._end(order, NOT_FILLED_WHOLE)
-            return self._order_of(order)
-        finally:
-            self._save(state)
+    @staticmethod
+    def _reached(order: dict[str, Any], price: Decimal) -> bool:
+        """Whether its market's price has reached its trigger: a stop is set off as the price moves against
+        what it closes — down for a sale —, a target as it moves its way."""
+        trigger = Decimal(order["trigger_price"])
+        sells = order["side"] == FillSide.SELL.value
+        if order["type"] == OrderType.TAKE_PROFIT_MARKET.value:
+            return price >= trigger if sells else price <= trigger
+        return price <= trigger if sells else price >= trigger
 
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
         state = self._open()
@@ -177,6 +167,10 @@ class PaperBroker(
             self._end(order, CANCELLED)
         finally:
             self._save(state)
+
+    def get_name(self) -> str:
+        """The broker simulated, then `_paper`: `hyperliquid_paper`."""
+        return self.source.get_name() + self.SUFFIX
 
     def modify_order(self, symbol: str, client_order_id: str, request: OrderRequest) -> AccountOrder:
         state = self._open()
@@ -193,24 +187,63 @@ class PaperBroker(
         finally:
             self._save(state)
 
-    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
-        state = self._read()
-        found = [order for order in state.orders.values() if order["client_order_id"] == client_order_id]
-        # Two orders under one name — a sender that sent twice —: the one still there, else the latest.
-        found.sort(key=lambda order: (order["status"] == OrderStatus.OPEN.value, int(order["external_id"])))
-        return self._order_of(found[-1]) if found else None
+    # Orders. Each is written back whatever it ends as: an action refused still found the resting orders set
+    # off by the prices it was asked at, and those are kept.
+    def place_order(self, request: OrderRequest) -> AccountOrder:
+        state = self._open()
+        try:
+            self._act(state)
+            order = self._accepted(state, request)
+            state.orders[order["external_id"]] = order
+            if request.type is OrderType.MARKET:
+                self._execute(state, order, self._price(request.symbol))
+                if order["status"] == OrderStatus.OPEN.value:
+                    self._end(order, NOT_FILLED_WHOLE)
+            return self._order_of(order)
+        finally:
+            self._save(state)
 
-    def read_open_orders(self) -> list[AccountOrder]:
-        return [self._order_of(order) for order in self._read().orders.values() if order["status"] == OrderStatus.OPEN.value]
+    def read_allowance(self) -> ActionAllowance:
+        state = self._read()
+        return ActionAllowance(used=state.actions, allowed=self._allowed(state))
 
     # Account
-
     def read_balance(self) -> AccountBalance:
         state = self._read()
         open_gain = Decimal(0)
         for book, position in state.positions.items():
             open_gain += Decimal(position["quantity"]) * (self._price(book.split("|")[0]) - Decimal(position["entry_price"]))
         return AccountBalance(equity=state.cash + open_gain, currency_code=state.currency_code, available=state.cash, read_at=self.clock())
+
+    def read_capabilities(self) -> BrokerCapabilities:
+        if isinstance(self.source, AbstractCapabilityReader):
+            return self.source.read_capabilities()
+        return BrokerCapabilities(can_short=True, max_leverage=1)
+
+    def read_fees(self, kind: MarketKind) -> BrokerFees:
+        if isinstance(self.source, AbstractFeeReader):
+            return self.source.read_fees(kind)
+        return BrokerFees(currency_code=self.currency_code, maker_rate=Decimal(0), taker_rate=Decimal(0))
+
+    def read_fills(self, date_from: datetime, date_to: datetime | None = None) -> list[AccountFill]:
+        fills = [self._fill_of(fill) for fill in self._read().fills]
+        return [fill for fill in fills if fill.date_executed >= date_from and (date_to is None or fill.date_executed <= date_to)]
+
+    def read_leverage(self, symbol: str) -> int | None:
+        return self._read().leverages.get(symbol)
+
+    def read_markets(self) -> list[ListedMarket]:
+        return self.source.read_markets() if isinstance(self.source, AbstractMarketListReader) else []
+
+    def read_open_orders(self) -> list[AccountOrder]:
+        return [self._order_of(order) for order in self._read().orders.values() if order["status"] == OrderStatus.OPEN.value]
+
+    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
+        state = self._read()
+        found = [order for order in state.orders.values() if order["client_order_id"] == client_order_id]
+        # Two orders under one name — a sender that sent twice —: the one still there, else the latest.
+        found.sort(key=lambda order: (order["status"] == OrderStatus.OPEN.value, int(order["external_id"])))
+        return self._order_of(found[-1]) if found else None
 
     def read_positions(self) -> list[AccountPosition]:
         state = self._read()
@@ -236,16 +269,36 @@ class PaperBroker(
             ))
         return positions
 
-    def read_fills(self, date_from: datetime, date_to: datetime | None = None) -> list[AccountFill]:
-        fills = [self._fill_of(fill) for fill in self._read().fills]
-        return [fill for fill in fills if fill.date_executed >= date_from and (date_to is None or fill.date_executed <= date_to)]
+    # The broker simulated
+    def read_price(self, symbol: str) -> Decimal:
+        return self._price(symbol)
 
-    def read_allowance(self) -> ActionAllowance:
-        state = self._read()
-        return ActionAllowance(used=state.actions, allowed=self._allowed(state))
+    def read_prices(self, symbols: list[str]) -> dict[str, Decimal]:
+        return self.source.read_prices(symbols)
 
-    def read_leverage(self, symbol: str) -> int | None:
-        return self._read().leverages.get(symbol)
+    def seed(self, positions: list[AccountPosition]) -> bool:
+        """An account never opened here made to hold what it held before it was
+        simulated here — each position at its entry price —, its cash what it
+        starts with. Whether it was: one already opened is left as it is."""
+        if self.ledger.load(self.account) is not None:
+            return False
+        state = PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
+        for position in positions:
+            book = self._book(position.symbol, position.side.value)
+            held = Decimal(state.positions.get(book, {}).get("quantity", "0"))
+            entry = Decimal(state.positions.get(book, {}).get("entry_price", "0"))
+            total = held + position.signed_quantity()
+            if total == 0:
+                state.positions.pop(book, None)
+                continue
+            # Several of one market are one position there: their average, as a broker would hold it.
+            price = position.entry_price or Decimal(0)
+            state.positions[book] = {
+                "quantity": plain(total),
+                "entry_price": plain((abs(held) * entry + position.quantity * price) / (abs(held) + position.quantity) if (held >= 0) == (position.signed_quantity() >= 0) else price),
+            }
+        self.ledger.save(self.account, state)
+        return True
 
     def set_leverage(self, symbol: str, leverage: int) -> None:
         state = self._open()
@@ -258,76 +311,6 @@ class PaperBroker(
             state.leverages[symbol] = leverage
         finally:
             self._save(state)
-
-    # The broker simulated
-
-    def read_price(self, symbol: str) -> Decimal:
-        return self._price(symbol)
-
-    def read_prices(self, symbols: list[str]) -> dict[str, Decimal]:
-        return self.source.read_prices(symbols)
-
-    def read_markets(self) -> list[ListedMarket]:
-        return self.source.read_markets() if isinstance(self.source, AbstractMarketListReader) else []
-
-    def read_capabilities(self) -> BrokerCapabilities:
-        if isinstance(self.source, AbstractCapabilityReader):
-            return self.source.read_capabilities()
-        return BrokerCapabilities(can_short=True, max_leverage=1)
-
-    def read_fees(self, kind: MarketKind) -> BrokerFees:
-        if isinstance(self.source, AbstractFeeReader):
-            return self.source.read_fees(kind)
-        return BrokerFees(currency_code=self.currency_code, maker_rate=Decimal(0), taker_rate=Decimal(0))
-
-    # What follows is the simulation itself.
-
-    def _open(self) -> PaperAccountState:
-        """The account as the ledger holds it — opened with its starting cash the first time —, its resting
-        orders looked at against the prices now."""
-        state = self.ledger.load(self.account) or PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
-        self._settle(state)
-        return state
-
-    def _read(self) -> PaperAccountState:
-        """The account read: what its resting orders became at the prices now is kept."""
-        state = self._open()
-        self._save(state)
-        return state
-
-    def _save(self, state: PaperAccountState) -> None:
-        ended = sorted((order for order in state.orders.values() if order["status"] != OrderStatus.OPEN.value), key=lambda order: int(order["external_id"]))
-        for order in ended[: max(0, len(ended) - self.KEPT)]:
-            del state.orders[order["external_id"]]
-        state.fills = state.fills[-self.KEPT:]
-        self.ledger.save(self.account, state)
-
-    def _price(self, symbol: str) -> Decimal:
-        return decimal_amount(self.source.read_price(symbol), "price")
-
-    def _market(self, symbol: str) -> ListedMarket | None:
-        return next((market for market in self.read_markets() if market.symbol == symbol), None)
-
-    def _allowed(self, state: PaperAccountState) -> int | None:
-        return None if self.allowance is None else self.allowance + int(state.volume)
-
-    def _act(self, state: PaperAccountState) -> None:
-        """One action counted. Past what the account may send, refused unless the last one is `PACE_SECONDS`
-        old — a refusal counting for nothing."""
-        now = self.clock().timestamp()
-        allowed = self._allowed(state)
-        if allowed is not None and state.actions >= allowed and state.last_action_at is not None and now - state.last_action_at < self.PACE_SECONDS:
-            raise BrokerRefusalException(message=RATE_LIMITED, kind=RefusalKind.RATE_LIMITED)
-        state.actions += 1
-        state.last_action_at = now
-
-    def _book(self, symbol: str, position_side: str | None) -> str:
-        """Where an order's position is kept: its market, or one side of it on an account holding both."""
-        if self.position_mode is PositionMode.NET:
-            return symbol
-        if position_side is None:
-            raise BrokerRefusalException(message="An account holding a long and a short side by side is told which side an order trades.")
-        return f"{symbol}|{position_side}"
 
     def _accepted(self, state: PaperAccountState, request: OrderRequest) -> dict[str, Any]:
         """The order a request makes, once nothing refuses it: its market's smallest order, a trigger its price
@@ -363,42 +346,32 @@ class PaperBroker(
             raise BrokerRefusalException(message=INVALID_TRIGGER)
         return order
 
-    def _resting(self, state: PaperAccountState, client_order_id: str | None, external_id: str | None) -> dict[str, Any] | None:
-        for order in state.orders.values():
-            if order["status"] != OrderStatus.OPEN.value:
-                continue
-            if (external_id is not None and order["external_id"] == external_id) or (client_order_id is not None and order["client_order_id"] == client_order_id):
-                return order
-        return None
+    def _act(self, state: PaperAccountState) -> None:
+        """One action counted. Past what the account may send, refused unless the last one is `PACE_SECONDS`
+        old — a refusal counting for nothing."""
+        now = self.clock().timestamp()
+        allowed = self._allowed(state)
+        if allowed is not None and state.actions >= allowed and state.last_action_at is not None and now - state.last_action_at < self.PACE_SECONDS:
+            raise BrokerRefusalException(message=RATE_LIMITED, kind=RefusalKind.RATE_LIMITED)
+        state.actions += 1
+        state.last_action_at = now
 
-    @staticmethod
-    def _reached(order: dict[str, Any], price: Decimal) -> bool:
-        """Whether its market's price has reached its trigger: a stop is set off as the price moves against
-        what it closes — down for a sale —, a target as it moves its way."""
-        trigger = Decimal(order["trigger_price"])
-        sells = order["side"] == FillSide.SELL.value
-        if order["type"] == OrderType.TAKE_PROFIT_MARKET.value:
-            return price >= trigger if sells else price <= trigger
-        return price <= trigger if sells else price >= trigger
+    def _allowed(self, state: PaperAccountState) -> int | None:
+        return None if self.allowance is None else self.allowance + int(state.volume)
 
-    def _settle(self, state: PaperAccountState) -> None:
-        """Its resting orders looked at against the prices now, the oldest first: one whose trigger is reached
-        is executed, and goes on being until it is filled. Prices out of reach, nothing moves this time."""
-        resting = sorted((order for order in state.orders.values() if order["status"] == OrderStatus.OPEN.value), key=lambda order: int(order["external_id"]))
-        if not resting:
-            return
-        try:
-            prices = self.source.read_prices(sorted({order["symbol"] for order in resting}))
-        except BrokerException:
-            return
-        for order in resting:
-            price = prices.get(order["symbol"])
-            if price is None:
-                continue
-            price = decimal_amount(price, "price")
-            if order["triggered"] or self._reached(order, price):
-                order["triggered"] = True
-                self._execute(state, order, price)
+    def _book(self, symbol: str, position_side: str | None) -> str:
+        """Where an order's position is kept: its market, or one side of it on an account holding both."""
+        if self.position_mode is PositionMode.NET:
+            return symbol
+        if position_side is None:
+            raise BrokerRefusalException(message="An account holding a long and a short side by side is told which side an order trades.")
+        return f"{symbol}|{position_side}"
+
+    def _end(self, order: dict[str, Any], reason: str) -> None:
+        """An order no longer at the broker, filled in part or not at all."""
+        order["status"] = OrderStatus.CANCELLED.value
+        order["reason"] = reason
+        order["date_updated"] = self.clock().isoformat()
 
     def _execute(self, state: PaperAccountState, order: dict[str, Any], price: Decimal) -> None:
         """What the market takes of an order now, at that price: its position moved, its fee paid, a fill
@@ -463,11 +436,32 @@ class PaperBroker(
             # Nothing left to reduce: what it asked beyond is dropped.
             self._end(order, REDUCE_ONLY)
 
-    def _end(self, order: dict[str, Any], reason: str) -> None:
-        """An order no longer at the broker, filled in part or not at all."""
-        order["status"] = OrderStatus.CANCELLED.value
-        order["reason"] = reason
-        order["date_updated"] = self.clock().isoformat()
+    def _fill_of(self, fill: dict[str, Any]) -> AccountFill:
+        return AccountFill(
+            external_id=fill["external_id"],
+            order_id=fill["order_id"],
+            client_order_id=fill["client_order_id"],
+            symbol=fill["symbol"],
+            side=FillSide(fill["side"]),
+            quantity=fill["quantity"],
+            price=fill["price"],
+            fee=fill["fee"],
+            fee_currency_code=self.currency_code,
+            realized_pnl=fill["realized_pnl"],
+            date_executed=datetime.fromisoformat(fill["date_executed"]),
+            data=dict(fill),
+        )
+
+    def _market(self, symbol: str) -> ListedMarket | None:
+        return next((market for market in self.read_markets() if market.symbol == symbol), None)
+
+    # What follows is the simulation itself.
+    def _open(self) -> PaperAccountState:
+        """The account as the ledger holds it — opened with its starting cash the first time —, its resting
+        orders looked at against the prices now."""
+        state = self.ledger.load(self.account) or PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
+        self._settle(state)
+        return state
 
     def _order_of(self, order: dict[str, Any]) -> AccountOrder:
         return AccountOrder(
@@ -488,18 +482,45 @@ class PaperBroker(
             data=dict(order),
         )
 
-    def _fill_of(self, fill: dict[str, Any]) -> AccountFill:
-        return AccountFill(
-            external_id=fill["external_id"],
-            order_id=fill["order_id"],
-            client_order_id=fill["client_order_id"],
-            symbol=fill["symbol"],
-            side=FillSide(fill["side"]),
-            quantity=fill["quantity"],
-            price=fill["price"],
-            fee=fill["fee"],
-            fee_currency_code=self.currency_code,
-            realized_pnl=fill["realized_pnl"],
-            date_executed=datetime.fromisoformat(fill["date_executed"]),
-            data=dict(fill),
-        )
+    def _price(self, symbol: str) -> Decimal:
+        return decimal_amount(self.source.read_price(symbol), "price")
+
+    def _read(self) -> PaperAccountState:
+        """The account read: what its resting orders became at the prices now is kept."""
+        state = self._open()
+        self._save(state)
+        return state
+
+    def _resting(self, state: PaperAccountState, client_order_id: str | None, external_id: str | None) -> dict[str, Any] | None:
+        for order in state.orders.values():
+            if order["status"] != OrderStatus.OPEN.value:
+                continue
+            if (external_id is not None and order["external_id"] == external_id) or (client_order_id is not None and order["client_order_id"] == client_order_id):
+                return order
+        return None
+
+    def _save(self, state: PaperAccountState) -> None:
+        ended = sorted((order for order in state.orders.values() if order["status"] != OrderStatus.OPEN.value), key=lambda order: int(order["external_id"]))
+        for order in ended[: max(0, len(ended) - self.KEPT)]:
+            del state.orders[order["external_id"]]
+        state.fills = state.fills[-self.KEPT:]
+        self.ledger.save(self.account, state)
+
+    def _settle(self, state: PaperAccountState) -> None:
+        """Its resting orders looked at against the prices now, the oldest first: one whose trigger is reached
+        is executed, and goes on being until it is filled. Prices out of reach, nothing moves this time."""
+        resting = sorted((order for order in state.orders.values() if order["status"] == OrderStatus.OPEN.value), key=lambda order: int(order["external_id"]))
+        if not resting:
+            return
+        try:
+            prices = self.source.read_prices(sorted({order["symbol"] for order in resting}))
+        except BrokerException:
+            return
+        for order in resting:
+            price = prices.get(order["symbol"])
+            if price is None:
+                continue
+            price = decimal_amount(price, "price")
+            if order["triggered"] or self._reached(order, price):
+                order["triggered"] = True
+                self._execute(state, order, price)

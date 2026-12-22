@@ -9,7 +9,11 @@ from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
 
 from wexample_remote_market_broker.enums.fill_side import FillSide
-from wexample_remote_market_broker.helper.amount import decimal_amount, optional_amount, positive_amount
+from wexample_remote_market_broker.helper.amount import (
+    decimal_amount,
+    optional_amount,
+    positive_amount,
+)
 
 
 @base_class

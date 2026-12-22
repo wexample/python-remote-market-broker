@@ -21,7 +21,9 @@ class AbstractPriceReader(AbstractBroker):
         """Those markets' prices, by symbol — one asked after the other unless the
         broker gives them all in one answer. A market without a price now is
         left out, not an error."""
-        from wexample_remote_market_broker.exception.broker_exception import BrokerException
+        from wexample_remote_market_broker.exception.broker_exception import (
+            BrokerException,
+        )
 
         prices = {}
         for symbol in symbols:

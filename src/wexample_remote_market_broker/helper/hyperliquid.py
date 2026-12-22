@@ -3,12 +3,30 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 
-from wexample_remote_market_broker.const.hyperliquid import HYPERLIQUID_GONE, HYPERLIQUID_RATE_LIMITED
+from wexample_remote_market_broker.const.hyperliquid import (
+    HYPERLIQUID_GONE,
+    HYPERLIQUID_RATE_LIMITED,
+)
 from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 
 # The most significant figures a price has there, and the most decimals a perpetual's price and its size share.
 SIGNIFICANT_FIGURES = 5
 PERPETUAL_DECIMALS = 6
+
+
+def client_order_id_of(cloid: str | None) -> str | None:
+    """A Hyperliquid order's name as its sender gave it; none on an order placed by hand."""
+    return None if not cloid else cloid.removeprefix("0x")
+
+
+def dex_of(symbol: str) -> str:
+    """The exchange a market is on: a builders' names its markets after itself (`xyz:GOLD`), the main one's are bare."""
+    return symbol.split(":", 1)[0] if ":" in symbol else ""
+
+
+def hyperliquid_cloid(client_order_id: str) -> str:
+    """The name a sender gave an order — 32 hexadecimal characters — as Hyperliquid writes it."""
+    return f"0x{client_order_id}"
 
 
 def hyperliquid_price(price: Decimal, size_decimals: int) -> Decimal:
@@ -22,19 +40,12 @@ def hyperliquid_price(price: Decimal, size_decimals: int) -> Decimal:
     return price.quantize(max(significant, decimals), rounding=ROUND_HALF_EVEN)
 
 
-def hyperliquid_cloid(client_order_id: str) -> str:
-    """The name a sender gave an order — 32 hexadecimal characters — as Hyperliquid writes it."""
-    return f"0x{client_order_id}"
+def milliseconds_of(moment: datetime) -> int:
+    return int(moment.timestamp() * 1000)
 
 
-def client_order_id_of(cloid: str | None) -> str | None:
-    """A Hyperliquid order's name as its sender gave it; none on an order placed by hand."""
-    return None if not cloid else cloid.removeprefix("0x")
-
-
-def dex_of(symbol: str) -> str:
-    """The exchange a market is on: a builders' names its markets after itself (`xyz:GOLD`), the main one's are bare."""
-    return symbol.split(":", 1)[0] if ":" in symbol else ""
+def moment_of(milliseconds: int) -> datetime:
+    return datetime.fromtimestamp(int(milliseconds) / 1000, UTC)
 
 
 def refusal_kind_of(words: str) -> RefusalKind:
@@ -45,11 +56,3 @@ def refusal_kind_of(words: str) -> RefusalKind:
     if any(part in said for part in HYPERLIQUID_GONE):
         return RefusalKind.GONE
     return RefusalKind.OTHER
-
-
-def moment_of(milliseconds: int) -> datetime:
-    return datetime.fromtimestamp(int(milliseconds) / 1000, UTC)
-
-
-def milliseconds_of(moment: datetime) -> int:
-    return int(moment.timestamp() * 1000)

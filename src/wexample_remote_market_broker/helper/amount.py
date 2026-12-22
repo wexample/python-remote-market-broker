@@ -22,14 +22,6 @@ def decimal_amount(value: Any, name: str = "amount") -> Decimal:
     return number
 
 
-def positive_amount(value: Any, name: str = "amount") -> Decimal:
-    """An amount above zero."""
-    number = decimal_amount(value, name)
-    if number <= 0:
-        raise ValueError(f"{name} is not above zero: {value!r}.")
-    return number
-
-
 def optional_amount(value: Any, name: str = "amount") -> Decimal | None:
     """An amount, or none where none is given."""
     return None if value is None else decimal_amount(value, name)
@@ -40,3 +32,11 @@ def plain(value: Decimal) -> str:
     zeros dropped — `1.810000` and `1.81` are one quantity."""
     text = format(value.normalize(), "f")
     return "0" if text in ("-0", "") else text
+
+
+def positive_amount(value: Any, name: str = "amount") -> Decimal:
+    """An amount above zero."""
+    number = decimal_amount(value, name)
+    if number <= 0:
+        raise ValueError(f"{name} is not above zero: {value!r}.")
+    return number

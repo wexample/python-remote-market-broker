@@ -24,12 +24,6 @@ class AbstractOrderGateway(AbstractBroker):
       `client_order_id` (AbstractOrderReader) before anything is sent again."""
 
     @abstract_method
-    def place_order(self, request: OrderRequest) -> AccountOrder:
-        """Sends the order. What comes back is how the broker holds it now: ended
-        already, for one at the market — `filled`, or `cancelled` with what the
-        book took of it —; `open`, for one resting."""
-
-    @abstract_method
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
         """Takes a resting order off, named by its sender's id or the broker's.
         Refused as `gone` when it rests no more — filled, or taken off already."""
@@ -40,3 +34,9 @@ class AbstractOrderGateway(AbstractBroker):
         one action: the new order comes back, under its own `client_order_id`;
         the old one is taken off. Refused, the old one rests as it was — `gone`
         when it rests no more."""
+
+    @abstract_method
+    def place_order(self, request: OrderRequest) -> AccountOrder:
+        """Sends the order. What comes back is how the broker holds it now: ended
+        already, for one at the market — `filled`, or `cancelled` with what the
+        book took of it —; `open`, for one resting."""

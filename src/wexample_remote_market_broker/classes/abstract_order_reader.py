@@ -15,11 +15,11 @@ class AbstractOrderReader(AbstractBroker):
     every one resting on the account."""
 
     @abstract_method
-    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
-        """The order its sender named so, as the broker holds it now, however it
-        ended; None when the broker never heard of it. Raises BrokerException."""
-
-    @abstract_method
     def read_open_orders(self) -> list[AccountOrder]:
         """Every order resting on the account, whoever placed it: a sender tells
         its own by their `client_order_id`. Raises BrokerException."""
+
+    @abstract_method
+    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
+        """The order its sender named so, as the broker holds it now, however it
+        ended; None when the broker never heard of it. Raises BrokerException."""

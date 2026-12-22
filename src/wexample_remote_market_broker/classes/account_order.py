@@ -12,7 +12,11 @@ from wexample_remote_market_broker.enums.fill_side import FillSide
 from wexample_remote_market_broker.enums.order_status import OrderStatus
 from wexample_remote_market_broker.enums.order_type import OrderType
 from wexample_remote_market_broker.enums.position_side import PositionSide
-from wexample_remote_market_broker.helper.amount import decimal_amount, optional_amount, positive_amount
+from wexample_remote_market_broker.helper.amount import (
+    decimal_amount,
+    optional_amount,
+    positive_amount,
+)
 
 
 @base_class

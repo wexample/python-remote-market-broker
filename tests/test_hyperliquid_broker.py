@@ -96,11 +96,11 @@ class Hyperliquid:
         response._content = body.encode() if isinstance(body, str) else json.dumps(body).encode()
         return response
 
-    def readings(self, kind: str) -> list[dict]:
-        return [payload for path, payload in self.asked if path == "info" and payload["type"] == kind]
-
     def actions(self) -> list[dict]:
         return [payload for path, payload in self.asked if path == "exchange"]
+
+    def readings(self, kind: str) -> list[dict]:
+        return [payload for path, payload in self.asked if path == "info" and payload["type"] == kind]
 
 
 def make(signed: bool = True, **options: Any) -> tuple[HyperliquidBroker, Hyperliquid, Signer, Clock]:

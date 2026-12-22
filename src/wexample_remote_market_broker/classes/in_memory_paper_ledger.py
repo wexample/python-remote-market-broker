@@ -6,8 +6,19 @@ from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
 
-from wexample_remote_market_broker.classes.abstract_paper_ledger import AbstractPaperLedger
+from wexample_remote_market_broker.classes.abstract_paper_ledger import (
+    AbstractPaperLedger,
+)
 from wexample_remote_market_broker.classes.paper_account_state import PaperAccountState
+
+
+def _copy(data: Any) -> Any:
+    """Plain data copied through: what a ledger hands out is never what it keeps."""
+    if isinstance(data, dict):
+        return {key: _copy(value) for key, value in data.items()}
+    if isinstance(data, list):
+        return [_copy(value) for value in data]
+    return data
 
 
 @base_class
@@ -24,12 +35,3 @@ class InMemoryPaperLedger(AbstractPaperLedger, BaseClass):
 
     def save(self, account: str, state: PaperAccountState) -> None:
         self.accounts[account] = _copy(state.to_dict())
-
-
-def _copy(data: Any) -> Any:
-    """Plain data copied through: what a ledger hands out is never what it keeps."""
-    if isinstance(data, dict):
-        return {key: _copy(value) for key, value in data.items()}
-    if isinstance(data, list):
-        return [_copy(value) for value in data]
-    return data

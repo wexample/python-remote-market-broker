@@ -13,16 +13,34 @@ from wexample_helpers.decorator.base_class import base_class
 from wexample_remote.common.abstract_remote import AbstractRemote
 from wexample_remote.common.remote_status import RemoteStatus
 
-from wexample_remote_market_broker.classes.abstract_allowance_reader import AbstractAllowanceReader
-from wexample_remote_market_broker.classes.abstract_capability_reader import AbstractCapabilityReader
+from wexample_remote_market_broker.classes.abstract_allowance_reader import (
+    AbstractAllowanceReader,
+)
+from wexample_remote_market_broker.classes.abstract_capability_reader import (
+    AbstractCapabilityReader,
+)
 from wexample_remote_market_broker.classes.abstract_fee_reader import AbstractFeeReader
-from wexample_remote_market_broker.classes.abstract_fill_reader import AbstractFillReader
-from wexample_remote_market_broker.classes.abstract_leverage_gateway import AbstractLeverageGateway
-from wexample_remote_market_broker.classes.abstract_market_list_reader import AbstractMarketListReader
-from wexample_remote_market_broker.classes.abstract_order_gateway import AbstractOrderGateway
-from wexample_remote_market_broker.classes.abstract_order_reader import AbstractOrderReader
-from wexample_remote_market_broker.classes.abstract_position_reader import AbstractPositionReader
-from wexample_remote_market_broker.classes.abstract_price_reader import AbstractPriceReader
+from wexample_remote_market_broker.classes.abstract_fill_reader import (
+    AbstractFillReader,
+)
+from wexample_remote_market_broker.classes.abstract_leverage_gateway import (
+    AbstractLeverageGateway,
+)
+from wexample_remote_market_broker.classes.abstract_market_list_reader import (
+    AbstractMarketListReader,
+)
+from wexample_remote_market_broker.classes.abstract_order_gateway import (
+    AbstractOrderGateway,
+)
+from wexample_remote_market_broker.classes.abstract_order_reader import (
+    AbstractOrderReader,
+)
+from wexample_remote_market_broker.classes.abstract_position_reader import (
+    AbstractPositionReader,
+)
+from wexample_remote_market_broker.classes.abstract_price_reader import (
+    AbstractPriceReader,
+)
 from wexample_remote_market_broker.classes.account_fill import AccountFill
 from wexample_remote_market_broker.classes.account_order import AccountOrder
 from wexample_remote_market_broker.classes.account_position import AccountPosition
@@ -63,8 +81,12 @@ from wexample_remote_market_broker.enums.position_mode import PositionMode
 from wexample_remote_market_broker.enums.position_side import PositionSide
 from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
-from wexample_remote_market_broker.exception.broker_not_configured_exception import BrokerNotConfiguredException
-from wexample_remote_market_broker.exception.broker_refusal_exception import BrokerRefusalException
+from wexample_remote_market_broker.exception.broker_not_configured_exception import (
+    BrokerNotConfiguredException,
+)
+from wexample_remote_market_broker.exception.broker_refusal_exception import (
+    BrokerRefusalException,
+)
 from wexample_remote_market_broker.helper.amount import decimal_amount, plain
 from wexample_remote_market_broker.helper.hyperliquid import (
     client_order_id_of,
@@ -129,7 +151,6 @@ class HyperliquidBroker(
     # How long the markets listed are kept, and how a market is set for the account.
     MARKETS_SECONDS: ClassVar[float] = 3600.0
     LEVERAGE_SECONDS: ClassVar[float] = 5.0
-
     address: str | None = public_field(default=None, description="The account's address: what is read.")
     base_url: str | None = public_field(default=HYPERLIQUID_URL, description="Hyperliquid's API.")
     clock: Callable[[], datetime] = public_field(factory=lambda: (lambda: datetime.now(UTC)), description="What time it is.")
@@ -153,8 +174,68 @@ class HyperliquidBroker(
     _weight: float | None = private_field(default=None, description="What its readings may still weigh now.")
     _weight_at: float = private_field(default=0.0, description="When that was counted.")
 
-    def get_name(self) -> str:
-        return self.NAME
+    @staticmethod
+    def _dex(dex: str) -> dict[str, str]:
+        return {"dex": dex} if dex else {}
+
+    @staticmethod
+    def _fill_of(fill: dict[str, Any]) -> AccountFill:
+        return AccountFill(
+            external_id=str(fill["tid"]),
+            order_id=str(fill["oid"]),
+            client_order_id=client_order_id_of(fill.get("cloid")),
+            symbol=fill["coin"],
+            side=FillSide.BUY if fill["side"] == "B" else FillSide.SELL,
+            quantity=fill["sz"],
+            price=fill["px"],
+            fee=fill.get("fee", "0"),
+            fee_currency_code=fill.get("feeToken", HYPERLIQUID_CURRENCY),
+            realized_pnl=fill.get("closedPnl"),
+            date_executed=moment_of(fill["time"]),
+            data=fill,
+        )
+
+    @staticmethod
+    def _first_status(answer: Any) -> Any:
+        statuses = ((answer or {}).get("data") or {}).get("statuses") or []
+        return statuses[0] if statuses else None
+
+    @staticmethod
+    def _refusal(words: str, names_an_order: bool = False) -> BrokerRefusalException:
+        """A refusal in Hyperliquid's words. Only one of an action naming an order —
+        taking it off, replacing it — may say that order is gone: an order
+        being placed is not there to be."""
+        kind = refusal_kind_of(words)
+        return BrokerRefusalException(message=words, kind=RefusalKind.OTHER if kind is RefusalKind.GONE and not names_an_order else kind)
+
+    @staticmethod
+    def _type_of(kind: str, tif: Any) -> OrderType:
+        if kind == HYPERLIQUID_STOP_MARKET:
+            return OrderType.STOP_MARKET
+        if kind == HYPERLIQUID_TAKE_PROFIT_MARKET:
+            return OrderType.TAKE_PROFIT_MARKET
+        if kind in (HYPERLIQUID_STOP_LIMIT, HYPERLIQUID_TAKE_PROFIT_LIMIT):
+            return OrderType.STOP_LIMIT
+        # An order at the market is a limit there, taken at once or dropped.
+        return OrderType.MARKET if kind == "Market" or tif in ("Ioc", "FrontendMarket") else OrderType.LIMIT
+
+    def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
+        asset = self._market(symbol)["asset"]
+        if external_id is not None:
+            action: dict[str, Any] = {"type": "cancel", "cancels": [{"a": asset, "o": int(external_id)}]}
+        elif client_order_id is not None:
+            action = {"type": "cancelByCloid", "cancels": [{"asset": asset, "cloid": hyperliquid_cloid(client_order_id)}]}
+        else:
+            raise BrokerRefusalException(message="An order is taken off by its sender's name for it, or by Hyperliquid's id.")
+        said = self._first_status(self._act(action, None))
+        if isinstance(said, dict) and "error" in said:
+            raise self._refusal(str(said["error"]), names_an_order=True)
+
+    def check_status(self) -> RemoteStatus:
+        if not self.address:
+            return RemoteStatus.unconfigured("No Hyperliquid address.")
+        role = (self._info({"type": "userRole", "user": self.address}) or {}).get("role", "missing")
+        return RemoteStatus.down("Hyperliquid knows no account at this address.") if role == "missing" else RemoteStatus.up()
 
     def get_key(self) -> str:
         return self.KEY
@@ -162,11 +243,24 @@ class HyperliquidBroker(
     def get_label(self) -> str:
         return "Hyperliquid account"
 
-    def check_status(self) -> RemoteStatus:
-        if not self.address:
-            return RemoteStatus.unconfigured("No Hyperliquid address.")
-        role = (self._info({"type": "userRole", "user": self.address}) or {}).get("role", "missing")
-        return RemoteStatus.down("Hyperliquid knows no account at this address.") if role == "missing" else RemoteStatus.up()
+    def get_name(self) -> str:
+        return self.NAME
+
+    def modify_order(self, symbol: str, client_order_id: str, request: OrderRequest) -> AccountOrder:
+        answer = self._act(
+            {"type": "batchModify", "modifies": [{"oid": hyperliquid_cloid(client_order_id), "order": self._wire(request)}]},
+            request.expires_at,
+        )
+        return self._placed(request, answer, names_an_order=True)
+
+    # Actions
+    def place_order(self, request: OrderRequest) -> AccountOrder:
+        answer = self._act({"type": "order", "orders": [self._wire(request)], "grouping": "na"}, request.expires_at)
+        return self._placed(request, answer)
+
+    def read_allowance(self) -> ActionAllowance:
+        said = self._info({"type": "userRateLimit", "user": self._account()})
+        return ActionAllowance(used=int(said["nRequestsUsed"]), allowed=int(said["nRequestsCap"]))
 
     def read_capabilities(self) -> BrokerCapabilities:
         """Perpetuals sold short as easily as bought, one net position a market, up
@@ -180,26 +274,55 @@ class HyperliquidBroker(
             order_types=[OrderType.MARKET, OrderType.LIMIT, OrderType.STOP_MARKET, OrderType.STOP_LIMIT, OrderType.TAKE_PROFIT_MARKET],
         )
 
-    # Readings
+    def read_fees(self, kind: MarketKind) -> BrokerFees:
+        if kind is not MarketKind.PERPETUAL:
+            raise BrokerException(message=f"Hyperliquid's {kind.value} markets are not traded from here.")
+        fees = self._info({"type": "userFees", "user": self._account()})
+        return BrokerFees(maker_rate=fees["userAddRate"], taker_rate=fees["userCrossRate"], currency_code=HYPERLIQUID_CURRENCY)
 
+    def read_fills(self, date_from: datetime, date_to: datetime | None = None) -> list[AccountFill]:
+        """`HYPERLIQUID_FILLS_PAGE` fills an answer: a full one asks for the next, from
+        its last millisecond on — what it gives again is known by its id."""
+        fills: dict[str, AccountFill] = {}
+        start = milliseconds_of(date_from)
+        while True:
+            page = self._info({
+                "type": "userFillsByTime",
+                "user": self._account(),
+                "startTime": start,
+                **({} if date_to is None else {"endTime": milliseconds_of(date_to)}),
+            }, items=HYPERLIQUID_FILLS_PAGE)
+            known = len(fills)
+            for fill in page:
+                fills[str(fill["tid"])] = self._fill_of(fill)
+                start = max(start, int(fill["time"]))
+            # A full page of one millisecond would be asked for again and again.
+            if len(page) < HYPERLIQUID_FILLS_PAGE or len(fills) == known:
+                break
+        return sorted(fills.values(), key=lambda fill: (fill.date_executed, fill.external_id))
+
+    def read_leverage(self, symbol: str) -> int | None:
+        value = self._leverage(symbol).get("value")
+        return None if value is None else int(value)
+
+    # Readings
     def read_markets(self) -> list[ListedMarket]:
         """The perpetuals of its exchanges still listed."""
         self._list_markets()
         return [market["listed"] for market in self._markets.values() if market["listed"] is not None]
 
-    def read_price(self, symbol: str) -> Decimal:
-        prices = self._mids(dex_of(symbol))
-        if symbol not in prices:
-            raise BrokerException(message=f"Hyperliquid has no market {symbol}.")
-        return decimal_amount(prices[symbol], "price")
+    def read_open_orders(self) -> list[AccountOrder]:
+        orders = []
+        for dex in self.dexes:
+            for order in self._info({"type": "frontendOpenOrders", "user": self._account(), **self._dex(dex)}) or []:
+                orders.append(self._order_of(order, HYPERLIQUID_STATUS_OPEN, int(order["timestamp"])))
+        return orders
 
-    def read_prices(self, symbols: list[str]) -> dict[str, Decimal]:
-        """One answer by exchange, however many of its markets are asked."""
-        prices: dict[str, Decimal] = {}
-        for dex in sorted({dex_of(symbol) for symbol in symbols}):
-            mids = self._mids(dex)
-            prices.update({symbol: decimal_amount(mids[symbol], "price") for symbol in symbols if dex_of(symbol) == dex and symbol in mids})
-        return prices
+    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
+        said = self._info({"type": "orderStatus", "user": self._account(), "oid": hyperliquid_cloid(client_order_id)})
+        if said.get("status") == HYPERLIQUID_STATUS_UNKNOWN or "order" not in said:
+            return None
+        return self._order_of(said["order"]["order"], said["order"]["status"], int(said["order"]["statusTimestamp"]))
 
     def read_positions(self) -> list[AccountPosition]:
         positions = []
@@ -224,78 +347,19 @@ class HyperliquidBroker(
                 ))
         return positions
 
-    def read_fills(self, date_from: datetime, date_to: datetime | None = None) -> list[AccountFill]:
-        """`HYPERLIQUID_FILLS_PAGE` fills an answer: a full one asks for the next, from
-        its last millisecond on — what it gives again is known by its id."""
-        fills: dict[str, AccountFill] = {}
-        start = milliseconds_of(date_from)
-        while True:
-            page = self._info({
-                "type": "userFillsByTime",
-                "user": self._account(),
-                "startTime": start,
-                **({} if date_to is None else {"endTime": milliseconds_of(date_to)}),
-            }, items=HYPERLIQUID_FILLS_PAGE)
-            known = len(fills)
-            for fill in page:
-                fills[str(fill["tid"])] = self._fill_of(fill)
-                start = max(start, int(fill["time"]))
-            # A full page of one millisecond would be asked for again and again.
-            if len(page) < HYPERLIQUID_FILLS_PAGE or len(fills) == known:
-                break
-        return sorted(fills.values(), key=lambda fill: (fill.date_executed, fill.external_id))
+    def read_price(self, symbol: str) -> Decimal:
+        prices = self._mids(dex_of(symbol))
+        if symbol not in prices:
+            raise BrokerException(message=f"Hyperliquid has no market {symbol}.")
+        return decimal_amount(prices[symbol], "price")
 
-    def read_fees(self, kind: MarketKind) -> BrokerFees:
-        if kind is not MarketKind.PERPETUAL:
-            raise BrokerException(message=f"Hyperliquid's {kind.value} markets are not traded from here.")
-        fees = self._info({"type": "userFees", "user": self._account()})
-        return BrokerFees(maker_rate=fees["userAddRate"], taker_rate=fees["userCrossRate"], currency_code=HYPERLIQUID_CURRENCY)
-
-    def read_allowance(self) -> ActionAllowance:
-        said = self._info({"type": "userRateLimit", "user": self._account()})
-        return ActionAllowance(used=int(said["nRequestsUsed"]), allowed=int(said["nRequestsCap"]))
-
-    def read_leverage(self, symbol: str) -> int | None:
-        value = self._leverage(symbol).get("value")
-        return None if value is None else int(value)
-
-    def read_order(self, symbol: str, client_order_id: str) -> AccountOrder | None:
-        said = self._info({"type": "orderStatus", "user": self._account(), "oid": hyperliquid_cloid(client_order_id)})
-        if said.get("status") == HYPERLIQUID_STATUS_UNKNOWN or "order" not in said:
-            return None
-        return self._order_of(said["order"]["order"], said["order"]["status"], int(said["order"]["statusTimestamp"]))
-
-    def read_open_orders(self) -> list[AccountOrder]:
-        orders = []
-        for dex in self.dexes:
-            for order in self._info({"type": "frontendOpenOrders", "user": self._account(), **self._dex(dex)}) or []:
-                orders.append(self._order_of(order, HYPERLIQUID_STATUS_OPEN, int(order["timestamp"])))
-        return orders
-
-    # Actions
-
-    def place_order(self, request: OrderRequest) -> AccountOrder:
-        answer = self._act({"type": "order", "orders": [self._wire(request)], "grouping": "na"}, request.expires_at)
-        return self._placed(request, answer)
-
-    def modify_order(self, symbol: str, client_order_id: str, request: OrderRequest) -> AccountOrder:
-        answer = self._act(
-            {"type": "batchModify", "modifies": [{"oid": hyperliquid_cloid(client_order_id), "order": self._wire(request)}]},
-            request.expires_at,
-        )
-        return self._placed(request, answer, names_an_order=True)
-
-    def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
-        asset = self._market(symbol)["asset"]
-        if external_id is not None:
-            action: dict[str, Any] = {"type": "cancel", "cancels": [{"a": asset, "o": int(external_id)}]}
-        elif client_order_id is not None:
-            action = {"type": "cancelByCloid", "cancels": [{"asset": asset, "cloid": hyperliquid_cloid(client_order_id)}]}
-        else:
-            raise BrokerRefusalException(message="An order is taken off by its sender's name for it, or by Hyperliquid's id.")
-        said = self._first_status(self._act(action, None))
-        if isinstance(said, dict) and "error" in said:
-            raise self._refusal(str(said["error"]), names_an_order=True)
+    def read_prices(self, symbols: list[str]) -> dict[str, Decimal]:
+        """One answer by exchange, however many of its markets are asked."""
+        prices: dict[str, Decimal] = {}
+        for dex in sorted({dex_of(symbol) for symbol in symbols}):
+            mids = self._mids(dex)
+            prices.update({symbol: decimal_amount(mids[symbol], "price") for symbol in symbols if dex_of(symbol) == dex and symbol in mids})
+        return prices
 
     def set_leverage(self, symbol: str, leverage: int) -> None:
         """One setting by market, every position there sharing it, on the margin the
@@ -304,61 +368,133 @@ class HyperliquidBroker(
         self._act({"type": "updateLeverage", "asset": self._market(symbol)["asset"], "isCross": cross, "leverage": int(leverage)}, None)
         self._leverages.pop(symbol, None)
 
-    # What an order is, there and here
+    def _account(self) -> str:
+        if not self.address:
+            raise BrokerNotConfiguredException(message="No Hyperliquid address.")
+        return self.address
 
-    def _wire(self, request: OrderRequest) -> dict[str, Any]:
-        """An order as Hyperliquid reads it, its keys in the order its signature is
-        made over: `a`, `b`, `p`, `s`, `r`, `t`, then `c`."""
-        market = self._market(request.symbol)
-        decimals = market["size_decimals"]
-        size = request.quantity.quantize(Decimal(1).scaleb(-decimals))
-        if size != request.quantity or size <= 0:
-            raise BrokerRefusalException(message=f"{plain(request.quantity)} is no size of {request.symbol}: its sizes have {decimals} decimals.")
-        buys = request.side is FillSide.BUY
-        if request.type is OrderType.MARKET:
-            limit = hyperliquid_price(self.read_price(request.symbol) * (1 + self.slippage if buys else 1 - self.slippage), decimals)
-            kind: dict[str, Any] = {"limit": {"tif": "Ioc"}}
-        elif request.type in (OrderType.STOP_MARKET, OrderType.TAKE_PROFIT_MARKET):
-            trigger = hyperliquid_price(request.trigger_price, decimals)
-            limit = hyperliquid_price(trigger * (1 + self.trigger_slippage if buys else 1 - self.trigger_slippage), decimals)
-            kind = {"trigger": {"isMarket": True, "triggerPx": plain(trigger), "tpsl": "sl" if request.type is OrderType.STOP_MARKET else "tp"}}
-        else:
-            raise BrokerRefusalException(message=f"Orders of type {request.type.value} are not sent to Hyperliquid from here.")
-        wire: dict[str, Any] = {"a": market["asset"], "b": buys, "p": plain(limit), "s": plain(size), "r": request.reduce_only, "t": kind}
-        if request.client_order_id is not None:
-            wire["c"] = hyperliquid_cloid(request.client_order_id)
-        return wire
+    def _act(self, action: dict[str, Any], expires_at: datetime | None) -> Any:
+        """An action, signed and sent. A refusal is raised only where Hyperliquid said
+        no: no answer, or one that cannot be read, says nothing of whether it was
+        done."""
+        if self.signer is None:
+            raise BrokerNotConfiguredException(message="No key to sign with: this Hyperliquid account is read only.")
+        self._nonce = max(self._nonce + 1, milliseconds_of(self.clock()))
+        expires_after = None if expires_at is None else milliseconds_of(expires_at)
+        response = self._post("/exchange", {
+            "action": action,
+            "nonce": self._nonce,
+            "signature": self.signer.sign(action, self._nonce, expires_after),
+            "vaultAddress": None,
+            "expiresAfter": expires_after,
+        })
+        if response.status_code == 429:
+            raise BrokerRefusalException(message="Rate limited by Hyperliquid.", kind=RefusalKind.RATE_LIMITED)
+        names_an_order = action["type"] in ("cancel", "cancelByCloid", "batchModify")
+        if 400 <= response.status_code < 500:
+            # Not taken: what it could not read, it did not do.
+            raise self._refusal(response.text[:500] or f"HTTP {response.status_code}", names_an_order)
+        if response.status_code >= 500:
+            raise BrokerException(message=f"Hyperliquid answered {response.status_code} to {action['type']}: {response.text[:200]}")
+        try:
+            said = response.json()
+        except ValueError as error:
+            raise BrokerException(message=f"Hyperliquid's answer to {action['type']} cannot be read.") from error
+        if said.get("status") != "ok":
+            raise self._refusal(str(said.get("response")), names_an_order)
+        return said.get("response")
 
-    def _placed(self, request: OrderRequest, answer: Any, names_an_order: bool = False) -> AccountOrder:
-        """How Hyperliquid says it holds an order just sent: filled, resting, or refused."""
-        said = self._first_status(answer)
-        if isinstance(said, dict) and "error" in said:
-            raise self._refusal(str(said["error"]), names_an_order)
-        trigger = None if request.trigger_price is None else hyperliquid_price(request.trigger_price, self._market(request.symbol)["size_decimals"])
-        common = {
-            "client_order_id": request.client_order_id,
-            "symbol": request.symbol,
-            "side": request.side,
-            "type": request.type,
-            "quantity": request.quantity,
-            "trigger_price": trigger,
-            "reduce_only": request.reduce_only,
-            "date_updated": self.clock(),
-            "data": said if isinstance(said, dict) else {"status": said},
-        }
-        if isinstance(said, dict) and "filled" in said:
-            filled = decimal_amount(said["filled"]["totalSz"], "totalSz")
-            # Taken at once or dropped: what the book did not take of it is no longer there.
-            return AccountOrder(
-                external_id=str(said["filled"]["oid"]),
-                status=OrderStatus.FILLED if filled >= request.quantity else OrderStatus.CANCELLED,
-                filled_quantity=filled,
-                average_price=said["filled"]["avgPx"],
-                reason=None if filled >= request.quantity else "not filled whole",
-                **common,
-            )
-        resting = said.get("resting") if isinstance(said, dict) else None
-        return AccountOrder(external_id=None if resting is None else str(resting["oid"]), status=OrderStatus.OPEN, **common)
+    def _filled(self, order: dict[str, Any], stamp: int) -> tuple[Decimal, Decimal | None]:
+        """What an order traded, by the account's fills of it: how much, at what price
+        on average. Looked for around the moment it was set off, then since it
+        was placed."""
+        for date_from, date_to in ((moment_of(stamp - FILLS_WINDOW), moment_of(stamp + FILLS_WINDOW)), (moment_of(order["timestamp"]), None)):
+            fills = [fill for fill in self.read_fills(date_from, date_to) if fill.order_id == str(order["oid"])]
+            if fills:
+                traded = sum((fill.quantity for fill in fills), Decimal(0))
+                return traded, sum((fill.quantity * fill.price for fill in fills), Decimal(0)) / traded
+        return Decimal(0), None
+
+    # The wire
+    def _info(self, payload: dict[str, Any], items: int | None = None) -> Any:
+        """A reading. Weighed first against the account's share of what its address
+        may ask: past it, it fails here rather than at Hyperliquid for every
+        process of the address."""
+        weight = HYPERLIQUID_LIGHT_WEIGHT if payload["type"] in HYPERLIQUID_LIGHT_INFO_TYPES else HYPERLIQUID_INFO_WEIGHT
+        self._weigh(weight)
+        response = self._post("/info", payload)
+        if response.status_code >= 400:
+            raise BrokerException(message=f"Hyperliquid answered {response.status_code} to {payload['type']}: {response.text[:200]}")
+        try:
+            said = response.json()
+        except ValueError as error:
+            raise BrokerException(message=f"Hyperliquid's answer to {payload['type']} cannot be read.") from error
+        if items is not None and isinstance(said, list):
+            # A few readings weigh one more by twenty items answered.
+            self._weight -= len(said) // 20
+        return said
+
+    def _leverage(self, symbol: str) -> dict[str, Any]:
+        """How a market is set for the account — its leverage, and the margin it is held
+        on —, kept a few seconds: read, then set, it is asked once."""
+        stamp = self.clock().timestamp()
+        known = self._leverages.get(symbol)
+        if known is None or stamp - known[0] >= self.LEVERAGE_SECONDS:
+            known = (stamp, self._info({"type": "activeAssetData", "user": self._account(), "coin": symbol}).get("leverage") or {})
+            self._leverages[symbol] = known
+        return known[1]
+
+    def _list_markets(self) -> None:
+        """Its exchanges' perpetuals, each with the number Hyperliquid's actions name it
+        by: its place on its exchange — delisted ones counted —, a builders'
+        exchange starting further on."""
+        stamp = self.clock().timestamp()
+        if self._markets_at is not None and stamp - self._markets_at < self.MARKETS_SECONDS:
+            return
+        offsets = {HYPERLIQUID_MAIN_DEX: 0}
+        if any(dex != HYPERLIQUID_MAIN_DEX for dex in self.dexes):
+            builders = [exchange["name"] for exchange in self._info({"type": "perpDexs"}) if exchange]
+            offsets.update({name: HYPERLIQUID_BUILDER_ASSET_OFFSET + index * HYPERLIQUID_BUILDER_ASSET_STEP for index, name in enumerate(builders)})
+        markets: dict[str, dict[str, Any]] = {}
+        for dex in self.dexes:
+            if dex not in offsets:
+                raise BrokerException(message=f"Hyperliquid has no exchange {dex}.")
+            for index, perpetual in enumerate(self._info({"type": "meta", **self._dex(dex)}).get("universe", [])):
+                name = perpetual["name"]
+                decimals = int(perpetual["szDecimals"])
+                markets[name] = {
+                    "asset": offsets[dex] + index,
+                    "size_decimals": decimals,
+                    "listed": None if perpetual.get("isDelisted") else ListedMarket(
+                        symbol=name,
+                        base_asset=name.split(":", 1)[-1],
+                        quote_asset=HYPERLIQUID_CURRENCY,
+                        kind=MarketKind.PERPETUAL,
+                        min_notional=HYPERLIQUID_MIN_NOTIONAL,
+                        quantity_step=Decimal(1).scaleb(-decimals),
+                        max_leverage=perpetual.get("maxLeverage"),
+                        data={**perpetual, "dex": dex},
+                    ),
+                }
+        self._markets = markets
+        self._markets_at = stamp
+
+    # Its markets
+    def _market(self, symbol: str) -> dict[str, Any]:
+        self._list_markets()
+        if symbol not in self._markets:
+            raise BrokerRefusalException(message=f"Hyperliquid has no market {symbol}.")
+        return self._markets[symbol]
+
+    def _mids(self, dex: str) -> dict[str, Any]:
+        """An exchange's prices, kept a moment: an order sized at a price and bounded off it asks once, and
+        so does a simulated account looking at its resting orders at each thing it is asked."""
+        stamp = self.clock().timestamp()
+        known = self._prices.get(dex)
+        if known is None or not 0 <= stamp - known[0] < self.prices_seconds:
+            known = (stamp, self._info({"type": "allMids", **self._dex(dex)}))
+            self._prices[dex] = known
+        return known[1]
 
     def _order_of(self, order: dict[str, Any], status: str, stamp: int) -> AccountOrder:
         """An order as Hyperliquid tells it, in the contract's words. What was filled
@@ -405,186 +541,42 @@ class HyperliquidBroker(
             data=order,
         )
 
-    @staticmethod
-    def _type_of(kind: str, tif: Any) -> OrderType:
-        if kind == HYPERLIQUID_STOP_MARKET:
-            return OrderType.STOP_MARKET
-        if kind == HYPERLIQUID_TAKE_PROFIT_MARKET:
-            return OrderType.TAKE_PROFIT_MARKET
-        if kind in (HYPERLIQUID_STOP_LIMIT, HYPERLIQUID_TAKE_PROFIT_LIMIT):
-            return OrderType.STOP_LIMIT
-        # An order at the market is a limit there, taken at once or dropped.
-        return OrderType.MARKET if kind == "Market" or tif in ("Ioc", "FrontendMarket") else OrderType.LIMIT
-
-    def _filled(self, order: dict[str, Any], stamp: int) -> tuple[Decimal, Decimal | None]:
-        """What an order traded, by the account's fills of it: how much, at what price
-        on average. Looked for around the moment it was set off, then since it
-        was placed."""
-        for date_from, date_to in ((moment_of(stamp - FILLS_WINDOW), moment_of(stamp + FILLS_WINDOW)), (moment_of(order["timestamp"]), None)):
-            fills = [fill for fill in self.read_fills(date_from, date_to) if fill.order_id == str(order["oid"])]
-            if fills:
-                traded = sum((fill.quantity for fill in fills), Decimal(0))
-                return traded, sum((fill.quantity * fill.price for fill in fills), Decimal(0)) / traded
-        return Decimal(0), None
-
-    @staticmethod
-    def _fill_of(fill: dict[str, Any]) -> AccountFill:
-        return AccountFill(
-            external_id=str(fill["tid"]),
-            order_id=str(fill["oid"]),
-            client_order_id=client_order_id_of(fill.get("cloid")),
-            symbol=fill["coin"],
-            side=FillSide.BUY if fill["side"] == "B" else FillSide.SELL,
-            quantity=fill["sz"],
-            price=fill["px"],
-            fee=fill.get("fee", "0"),
-            fee_currency_code=fill.get("feeToken", HYPERLIQUID_CURRENCY),
-            realized_pnl=fill.get("closedPnl"),
-            date_executed=moment_of(fill["time"]),
-            data=fill,
-        )
-
-    @staticmethod
-    def _first_status(answer: Any) -> Any:
-        statuses = ((answer or {}).get("data") or {}).get("statuses") or []
-        return statuses[0] if statuses else None
-
-    # Its markets
-
-    def _market(self, symbol: str) -> dict[str, Any]:
-        self._list_markets()
-        if symbol not in self._markets:
-            raise BrokerRefusalException(message=f"Hyperliquid has no market {symbol}.")
-        return self._markets[symbol]
-
-    def _list_markets(self) -> None:
-        """Its exchanges' perpetuals, each with the number Hyperliquid's actions name it
-        by: its place on its exchange — delisted ones counted —, a builders'
-        exchange starting further on."""
-        stamp = self.clock().timestamp()
-        if self._markets_at is not None and stamp - self._markets_at < self.MARKETS_SECONDS:
-            return
-        offsets = {HYPERLIQUID_MAIN_DEX: 0}
-        if any(dex != HYPERLIQUID_MAIN_DEX for dex in self.dexes):
-            builders = [exchange["name"] for exchange in self._info({"type": "perpDexs"}) if exchange]
-            offsets.update({name: HYPERLIQUID_BUILDER_ASSET_OFFSET + index * HYPERLIQUID_BUILDER_ASSET_STEP for index, name in enumerate(builders)})
-        markets: dict[str, dict[str, Any]] = {}
-        for dex in self.dexes:
-            if dex not in offsets:
-                raise BrokerException(message=f"Hyperliquid has no exchange {dex}.")
-            for index, perpetual in enumerate(self._info({"type": "meta", **self._dex(dex)}).get("universe", [])):
-                name = perpetual["name"]
-                decimals = int(perpetual["szDecimals"])
-                markets[name] = {
-                    "asset": offsets[dex] + index,
-                    "size_decimals": decimals,
-                    "listed": None if perpetual.get("isDelisted") else ListedMarket(
-                        symbol=name,
-                        base_asset=name.split(":", 1)[-1],
-                        quote_asset=HYPERLIQUID_CURRENCY,
-                        kind=MarketKind.PERPETUAL,
-                        min_notional=HYPERLIQUID_MIN_NOTIONAL,
-                        quantity_step=Decimal(1).scaleb(-decimals),
-                        max_leverage=perpetual.get("maxLeverage"),
-                        data={**perpetual, "dex": dex},
-                    ),
-                }
-        self._markets = markets
-        self._markets_at = stamp
-
-    def _mids(self, dex: str) -> dict[str, Any]:
-        """An exchange's prices, kept a moment: an order sized at a price and bounded off it asks once, and
-        so does a simulated account looking at its resting orders at each thing it is asked."""
-        stamp = self.clock().timestamp()
-        known = self._prices.get(dex)
-        if known is None or not 0 <= stamp - known[0] < self.prices_seconds:
-            known = (stamp, self._info({"type": "allMids", **self._dex(dex)}))
-            self._prices[dex] = known
-        return known[1]
-
-    def _leverage(self, symbol: str) -> dict[str, Any]:
-        """How a market is set for the account — its leverage, and the margin it is held
-        on —, kept a few seconds: read, then set, it is asked once."""
-        stamp = self.clock().timestamp()
-        known = self._leverages.get(symbol)
-        if known is None or stamp - known[0] >= self.LEVERAGE_SECONDS:
-            known = (stamp, self._info({"type": "activeAssetData", "user": self._account(), "coin": symbol}).get("leverage") or {})
-            self._leverages[symbol] = known
-        return known[1]
-
-    @staticmethod
-    def _dex(dex: str) -> dict[str, str]:
-        return {"dex": dex} if dex else {}
-
-    def _account(self) -> str:
-        if not self.address:
-            raise BrokerNotConfiguredException(message="No Hyperliquid address.")
-        return self.address
-
-    # The wire
-
-    def _info(self, payload: dict[str, Any], items: int | None = None) -> Any:
-        """A reading. Weighed first against the account's share of what its address
-        may ask: past it, it fails here rather than at Hyperliquid for every
-        process of the address."""
-        weight = HYPERLIQUID_LIGHT_WEIGHT if payload["type"] in HYPERLIQUID_LIGHT_INFO_TYPES else HYPERLIQUID_INFO_WEIGHT
-        self._weigh(weight)
-        response = self._post("/info", payload)
-        if response.status_code >= 400:
-            raise BrokerException(message=f"Hyperliquid answered {response.status_code} to {payload['type']}: {response.text[:200]}")
-        try:
-            said = response.json()
-        except ValueError as error:
-            raise BrokerException(message=f"Hyperliquid's answer to {payload['type']} cannot be read.") from error
-        if items is not None and isinstance(said, list):
-            # A few readings weigh one more by twenty items answered.
-            self._weight -= len(said) // 20
-        return said
-
-    def _act(self, action: dict[str, Any], expires_at: datetime | None) -> Any:
-        """An action, signed and sent. A refusal is raised only where Hyperliquid said
-        no: no answer, or one that cannot be read, says nothing of whether it was
-        done."""
-        if self.signer is None:
-            raise BrokerNotConfiguredException(message="No key to sign with: this Hyperliquid account is read only.")
-        self._nonce = max(self._nonce + 1, milliseconds_of(self.clock()))
-        expires_after = None if expires_at is None else milliseconds_of(expires_at)
-        response = self._post("/exchange", {
-            "action": action,
-            "nonce": self._nonce,
-            "signature": self.signer.sign(action, self._nonce, expires_after),
-            "vaultAddress": None,
-            "expiresAfter": expires_after,
-        })
-        if response.status_code == 429:
-            raise BrokerRefusalException(message="Rate limited by Hyperliquid.", kind=RefusalKind.RATE_LIMITED)
-        names_an_order = action["type"] in ("cancel", "cancelByCloid", "batchModify")
-        if 400 <= response.status_code < 500:
-            # Not taken: what it could not read, it did not do.
-            raise self._refusal(response.text[:500] or f"HTTP {response.status_code}", names_an_order)
-        if response.status_code >= 500:
-            raise BrokerException(message=f"Hyperliquid answered {response.status_code} to {action['type']}: {response.text[:200]}")
-        try:
-            said = response.json()
-        except ValueError as error:
-            raise BrokerException(message=f"Hyperliquid's answer to {action['type']} cannot be read.") from error
-        if said.get("status") != "ok":
-            raise self._refusal(str(said.get("response")), names_an_order)
-        return said.get("response")
+    def _placed(self, request: OrderRequest, answer: Any, names_an_order: bool = False) -> AccountOrder:
+        """How Hyperliquid says it holds an order just sent: filled, resting, or refused."""
+        said = self._first_status(answer)
+        if isinstance(said, dict) and "error" in said:
+            raise self._refusal(str(said["error"]), names_an_order)
+        trigger = None if request.trigger_price is None else hyperliquid_price(request.trigger_price, self._market(request.symbol)["size_decimals"])
+        common = {
+            "client_order_id": request.client_order_id,
+            "symbol": request.symbol,
+            "side": request.side,
+            "type": request.type,
+            "quantity": request.quantity,
+            "trigger_price": trigger,
+            "reduce_only": request.reduce_only,
+            "date_updated": self.clock(),
+            "data": said if isinstance(said, dict) else {"status": said},
+        }
+        if isinstance(said, dict) and "filled" in said:
+            filled = decimal_amount(said["filled"]["totalSz"], "totalSz")
+            # Taken at once or dropped: what the book did not take of it is no longer there.
+            return AccountOrder(
+                external_id=str(said["filled"]["oid"]),
+                status=OrderStatus.FILLED if filled >= request.quantity else OrderStatus.CANCELLED,
+                filled_quantity=filled,
+                average_price=said["filled"]["avgPx"],
+                reason=None if filled >= request.quantity else "not filled whole",
+                **common,
+            )
+        resting = said.get("resting") if isinstance(said, dict) else None
+        return AccountOrder(external_id=None if resting is None else str(resting["oid"]), status=OrderStatus.OPEN, **common)
 
     def _post(self, path: str, payload: dict[str, Any]) -> requests.Response:
         try:
             return self.send("POST", f"{self.base_url}{path}", json=payload, headers={"Content-Type": "application/json"}, timeout=self.timeout)
         except requests.RequestException as error:
             raise BrokerException(message=f"Hyperliquid is out of reach: {error}") from error
-
-    @staticmethod
-    def _refusal(words: str, names_an_order: bool = False) -> BrokerRefusalException:
-        """A refusal in Hyperliquid's words. Only one of an action naming an order —
-        taking it off, replacing it — may say that order is gone: an order
-        being placed is not there to be."""
-        kind = refusal_kind_of(words)
-        return BrokerRefusalException(message=words, kind=RefusalKind.OTHER if kind is RefusalKind.GONE and not names_an_order else kind)
 
     def _weigh(self, weight: int) -> None:
         stamp = self.clock().timestamp()
@@ -596,3 +588,27 @@ class HyperliquidBroker(
         if self._weight < weight:
             raise BrokerException(message="This account's share of what its address may ask Hyperliquid a minute is spent.")
         self._weight -= weight
+
+    # What an order is, there and here
+    def _wire(self, request: OrderRequest) -> dict[str, Any]:
+        """An order as Hyperliquid reads it, its keys in the order its signature is
+        made over: `a`, `b`, `p`, `s`, `r`, `t`, then `c`."""
+        market = self._market(request.symbol)
+        decimals = market["size_decimals"]
+        size = request.quantity.quantize(Decimal(1).scaleb(-decimals))
+        if size != request.quantity or size <= 0:
+            raise BrokerRefusalException(message=f"{plain(request.quantity)} is no size of {request.symbol}: its sizes have {decimals} decimals.")
+        buys = request.side is FillSide.BUY
+        if request.type is OrderType.MARKET:
+            limit = hyperliquid_price(self.read_price(request.symbol) * (1 + self.slippage if buys else 1 - self.slippage), decimals)
+            kind: dict[str, Any] = {"limit": {"tif": "Ioc"}}
+        elif request.type in (OrderType.STOP_MARKET, OrderType.TAKE_PROFIT_MARKET):
+            trigger = hyperliquid_price(request.trigger_price, decimals)
+            limit = hyperliquid_price(trigger * (1 + self.trigger_slippage if buys else 1 - self.trigger_slippage), decimals)
+            kind = {"trigger": {"isMarket": True, "triggerPx": plain(trigger), "tpsl": "sl" if request.type is OrderType.STOP_MARKET else "tp"}}
+        else:
+            raise BrokerRefusalException(message=f"Orders of type {request.type.value} are not sent to Hyperliquid from here.")
+        wire: dict[str, Any] = {"a": market["asset"], "b": buys, "p": plain(limit), "s": plain(size), "r": request.reduce_only, "t": kind}
+        if request.client_order_id is not None:
+            wire["c"] = hyperliquid_cloid(request.client_order_id)
+        return wire

@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING
 from wexample_helpers.classes.abstract_method import abstract_method
 
 if TYPE_CHECKING:
-    from wexample_remote_market_broker.classes.paper_account_state import PaperAccountState
+    from wexample_remote_market_broker.classes.paper_account_state import (
+        PaperAccountState,
+    )
 
 
 class AbstractPaperLedger:

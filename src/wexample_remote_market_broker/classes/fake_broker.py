@@ -8,13 +8,25 @@ from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
 
-from wexample_remote_market_broker.classes.abstract_account_balance_reader import AbstractAccountBalanceReader
-from wexample_remote_market_broker.classes.abstract_capability_reader import AbstractCapabilityReader
+from wexample_remote_market_broker.classes.abstract_account_balance_reader import (
+    AbstractAccountBalanceReader,
+)
+from wexample_remote_market_broker.classes.abstract_capability_reader import (
+    AbstractCapabilityReader,
+)
 from wexample_remote_market_broker.classes.abstract_fee_reader import AbstractFeeReader
-from wexample_remote_market_broker.classes.abstract_fill_reader import AbstractFillReader
-from wexample_remote_market_broker.classes.abstract_market_list_reader import AbstractMarketListReader
-from wexample_remote_market_broker.classes.abstract_position_reader import AbstractPositionReader
-from wexample_remote_market_broker.classes.abstract_price_reader import AbstractPriceReader
+from wexample_remote_market_broker.classes.abstract_fill_reader import (
+    AbstractFillReader,
+)
+from wexample_remote_market_broker.classes.abstract_market_list_reader import (
+    AbstractMarketListReader,
+)
+from wexample_remote_market_broker.classes.abstract_position_reader import (
+    AbstractPositionReader,
+)
+from wexample_remote_market_broker.classes.abstract_price_reader import (
+    AbstractPriceReader,
+)
 from wexample_remote_market_broker.classes.broker_capabilities import BrokerCapabilities
 from wexample_remote_market_broker.classes.broker_fees import BrokerFees
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
