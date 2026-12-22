@@ -368,6 +368,14 @@ class PaperBroker(
             raise BrokerRefusalException(message="An account holding a long and a short side by side is told which side an order trades.")
         return f"{symbol}|{position_side}"
 
+    def _closes_whole(self, state: PaperAccountState, request: OrderRequest, position_side: str | None) -> bool:
+        """Whether an order only reduces the position it trades against, and all of it: the one order a market
+        takes under its smallest — a position worth less than it is closed whole, never in part."""
+        if not request.reduce_only:
+            return False
+        held = Decimal(state.positions.get(self._book(request.symbol, position_side), {}).get("quantity", "0"))
+        return held != 0 and (held > 0) == (request.side is FillSide.SELL) and request.quantity >= abs(held)
+
     def _end(self, order: dict[str, Any], reason: str) -> None:
         """An order no longer at the broker, filled in part or not at all."""
         order["status"] = OrderStatus.CANCELLED.value
@@ -491,14 +499,6 @@ class PaperBroker(
         state = self._open()
         self._save(state)
         return state
-
-    def _closes_whole(self, state: PaperAccountState, request: OrderRequest, position_side: str | None) -> bool:
-        """Whether an order only reduces the position it trades against, and all of it: the one order a market
-        takes under its smallest — a position worth less than it is closed whole, never in part."""
-        if not request.reduce_only:
-            return False
-        held = Decimal(state.positions.get(self._book(request.symbol, position_side), {}).get("quantity", "0"))
-        return held != 0 and (held > 0) == (request.side is FillSide.SELL) and request.quantity >= abs(held)
 
     def _resting(self, state: PaperAccountState, client_order_id: str | None, external_id: str | None) -> dict[str, Any] | None:
         for order in state.orders.values():
