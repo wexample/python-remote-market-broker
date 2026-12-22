@@ -345,6 +345,16 @@ class PaperBroker(
             raise BrokerRefusalException(message=INVALID_TRIGGER)
         return order
 
+    def _act(self, state: PaperAccountState) -> None:
+        """One action counted. Past what the account may send, refused unless the last one is `PACE_SECONDS`
+        old — a refusal counting for nothing."""
+        now = self.clock().timestamp()
+        allowed = self._allowed(state)
+        if allowed is not None and state.actions >= allowed and state.last_action_at is not None and now - state.last_action_at < self.PACE_SECONDS:
+            raise BrokerRefusalException(message=RATE_LIMITED, kind=RefusalKind.RATE_LIMITED)
+        state.actions += 1
+        state.last_action_at = now
+
     def _acting(self, work: Callable[[PaperAccountState], T]) -> T:
         """An action on the account. What it did is kept; so is a refusal — the action is counted, and the
         resting orders the prices set off on the way are executed. A source out of reach midway keeps
@@ -357,16 +367,6 @@ class PaperBroker(
             raise
         self._save(state)
         return result
-
-    def _act(self, state: PaperAccountState) -> None:
-        """One action counted. Past what the account may send, refused unless the last one is `PACE_SECONDS`
-        old — a refusal counting for nothing."""
-        now = self.clock().timestamp()
-        allowed = self._allowed(state)
-        if allowed is not None and state.actions >= allowed and state.last_action_at is not None and now - state.last_action_at < self.PACE_SECONDS:
-            raise BrokerRefusalException(message=RATE_LIMITED, kind=RefusalKind.RATE_LIMITED)
-        state.actions += 1
-        state.last_action_at = now
 
     def _allowed(self, state: PaperAccountState) -> int | None:
         return None if self.allowance is None else self.allowance + int(state.volume)

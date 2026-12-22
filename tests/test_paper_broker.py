@@ -156,6 +156,25 @@ def test_a_sale_past_what_is_held_turns_the_position_over() -> None:
     assert (position.side, position.quantity) == (PositionSide.SHORT, Decimal("2"))
 
 
+def test_a_source_out_of_reach_midway_leaves_no_order_half_made() -> None:
+    # 22/12/2026: the fees read after the order was written failed; the order stayed open, a market order with no
+    # trigger, and every later reading of the account failed on it.
+    paper, _, _ = make()
+
+    class FeesOutOfReach(FakeBroker):
+        def read_fees(self, kind) -> None:  # noqa: ANN001, ANN202
+            raise BrokerException(message="out of reach")
+
+    failing = PaperBroker(source=FeesOutOfReach(prices={"BTC": Decimal("100")}), clock=paper.clock, ledger=paper.ledger)
+
+    with pytest.raises(BrokerException):
+        failing.place_order(market(FillSide.BUY, "1", client_order_id="a1"))
+
+    assert failing.read_order("BTC", "a1") is None
+    assert failing.read_positions() == []
+    assert failing.read_allowance().used == 0
+
+
 def test_a_stop_rests_until_its_price_is_reached_then_is_filled_at_the_price_read() -> None:
     paper, source, _ = make()
     paper.place_order(market(FillSide.BUY, "1"))
@@ -246,6 +265,24 @@ def test_an_order_at_the_market_is_filled_at_once_at_the_price_read_and_charged_
     [fill] = paper.read_fills(datetime(2026, 1, 1, tzinfo=UTC))
     assert (fill.order_id, fill.client_order_id, fill.quantity, fill.price, fill.fee) == (order.external_id, "a1", Decimal("2"), Decimal("100"), Decimal("0.2"))
     assert paper.read_balance().available == Decimal("999.8")
+
+
+def test_an_order_left_half_made_by_an_older_version_is_ended_not_failed_on() -> None:
+    paper, _, _ = make()
+    paper.place_order(market(FillSide.BUY, "1"))
+    state = paper.ledger.load(paper.account)
+    state.sequence += 1
+    state.orders[str(state.sequence)] = {
+        "external_id": str(state.sequence), "client_order_id": "z1", "symbol": "BTC", "side": "sell", "type": "market", "quantity": "1",
+        "trigger_price": None, "reduce_only": False, "position_side": None, "status": "open", "filled_quantity": "0", "average_price": None,
+        "reason": None, "triggered": False, "date_updated": paper.clock().isoformat(),
+    }
+    paper.ledger.save(paper.account, state)
+
+    order = paper.read_order("BTC", "z1")
+
+    assert (order.status, order.reason, order.filled_quantity) == (OrderStatus.CANCELLED, "not filled whole", Decimal("0"))
+    assert [position.quantity for position in paper.read_positions()] == [Decimal("1")]
 
 
 def test_an_order_that_only_reduces_ends_with_nothing_to_reduce() -> None:
@@ -363,41 +400,4 @@ class Clock:
 
     def pass_seconds(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
-
-
-def test_a_source_out_of_reach_midway_leaves_no_order_half_made() -> None:
-    # 22/12/2026: the fees read after the order was written failed; the order stayed open, a market order with no
-    # trigger, and every later reading of the account failed on it.
-    paper, _, _ = make()
-
-    class FeesOutOfReach(FakeBroker):
-        def read_fees(self, kind):  # noqa: ANN001, ANN202
-            raise BrokerException(message="out of reach")
-
-    failing = PaperBroker(source=FeesOutOfReach(prices={"BTC": Decimal("100")}), clock=paper.clock, ledger=paper.ledger)
-
-    with pytest.raises(BrokerException):
-        failing.place_order(market(FillSide.BUY, "1", client_order_id="a1"))
-
-    assert failing.read_order("BTC", "a1") is None
-    assert failing.read_positions() == []
-    assert failing.read_allowance().used == 0
-
-
-def test_an_order_left_half_made_by_an_older_version_is_ended_not_failed_on() -> None:
-    paper, _, _ = make()
-    paper.place_order(market(FillSide.BUY, "1"))
-    state = paper.ledger.load(paper.account)
-    state.sequence += 1
-    state.orders[str(state.sequence)] = {
-        "external_id": str(state.sequence), "client_order_id": "z1", "symbol": "BTC", "side": "sell", "type": "market", "quantity": "1",
-        "trigger_price": None, "reduce_only": False, "position_side": None, "status": "open", "filled_quantity": "0", "average_price": None,
-        "reason": None, "triggered": False, "date_updated": paper.clock().isoformat(),
-    }
-    paper.ledger.save(paper.account, state)
-
-    order = paper.read_order("BTC", "z1")
-
-    assert (order.status, order.reason, order.filled_quantity) == (OrderStatus.CANCELLED, "not filled whole", Decimal("0"))
-    assert [position.quantity for position in paper.read_positions()] == [Decimal("1")]
 
