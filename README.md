@@ -1,14 +1,19 @@
 # remote_market_broker
 
-Version: 1.0.1
+Version: 1.1.0
 
 ## Table of Contents
 
+- [Introduction](#introduction)
 - [Install](#install)
 - [Tests](#tests)
 - [Roadmap](#roadmap)
 - [Status Compatibility](#status-compatibility)
 - [Useful Links](#useful-links)
+
+What an app says to a broker, and reads from one, in a shape every broker shares: the Python side of `symfony-remote-market-broker`, under the same names.
+
+It holds the contract, a simulated account to run an engine against, and one broker: Hyperliquid.
 
 ## Installation
 
