@@ -116,8 +116,9 @@ class PaperBroker(
     positions marked at the current price. A position may be sold short and is
     never refused for lack of margin: what the account risks is the operator's
     to read, not the simulation's to forbid. What a broker does refuse is
-    refused here in its words: an order under its market's smallest, a trigger
-    its price has already passed, an order that only reduces with nothing to
+    refused here in its words: an order under its market's smallest — one
+    closing a position whole excepted, as at Hyperliquid —, a trigger its
+    price has already passed, an order that only reduces with nothing to
     reduce, a leverage past its most — and, with an `allowance` set, an action
     past what the account may send, one every `PACE_SECONDS` going through."""
 
@@ -321,7 +322,7 @@ class PaperBroker(
         position_side = None if request.position_side is None else request.position_side.value
         self._book(request.symbol, position_side)
         market = self._market(request.symbol)
-        if not request.reduce_only and market is not None and market.min_notional is not None and request.quantity * price < market.min_notional:
+        if market is not None and market.min_notional is not None and request.quantity * price < market.min_notional and not self._closes_whole(state, request, position_side):
             raise BrokerRefusalException(message=f"Order must have minimum value of ${plain(market.min_notional)}.")
         state.sequence += 1
         order = {
@@ -490,6 +491,14 @@ class PaperBroker(
         state = self._open()
         self._save(state)
         return state
+
+    def _closes_whole(self, state: PaperAccountState, request: OrderRequest, position_side: str | None) -> bool:
+        """Whether an order only reduces the position it trades against, and all of it: the one order a market
+        takes under its smallest — a position worth less than it is closed whole, never in part."""
+        if not request.reduce_only:
+            return False
+        held = Decimal(state.positions.get(self._book(request.symbol, position_side), {}).get("quantity", "0"))
+        return held != 0 and (held > 0) == (request.side is FillSide.SELL) and request.quantity >= abs(held)
 
     def _resting(self, state: PaperAccountState, client_order_id: str | None, external_id: str | None) -> dict[str, Any] | None:
         for order in state.orders.values():

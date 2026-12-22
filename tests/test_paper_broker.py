@@ -136,6 +136,25 @@ def test_a_sale_past_what_is_held_turns_the_position_over() -> None:
     assert (position.side, position.quantity) == (PositionSide.SHORT, Decimal("2"))
 
 
+def test_a_closing_under_the_market_s_smallest_is_taken_only_when_it_closes_the_whole_position() -> None:
+    # As Hyperliquid does: a position worth less than ten dollars is closed whole, never in part.
+    paper, source, _ = make()
+    paper.place_order(market(FillSide.BUY, "0.11"))
+    # Eleven dollars bought, worth 9.35 now.
+    source.prices["BTC"] = Decimal("85")
+
+    with pytest.raises(BrokerRefusalException) as refusal:
+        paper.place_order(market(FillSide.SELL, "0.05", reduce_only=True))
+    assert str(refusal.value) == "Order must have minimum value of $10."
+    with pytest.raises(BrokerRefusalException):
+        paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.05", "80", reduce_only=True))
+
+    # Whole, it is taken: as a stop, and at the market.
+    assert paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.11", "80", reduce_only=True)).status is OrderStatus.OPEN
+    assert paper.place_order(market(FillSide.SELL, "0.11", reduce_only=True)).status is OrderStatus.FILLED
+    assert paper.read_positions() == []
+
+
 def test_a_stop_rests_until_its_price_is_reached_then_is_filled_at_the_price_read() -> None:
     paper, source, _ = make()
     paper.place_order(market(FillSide.BUY, "1"))
