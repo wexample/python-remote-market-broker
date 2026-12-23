@@ -78,6 +78,29 @@ An exchange's prices are kept `prices_seconds` (one second): an order sized at a
 
 Prices are put on what Hyperliquid takes — five significant figures, no more decimals than six less the market's size decimals —; a size its market does not count is refused before anything is sent.
 
+## OKX, Kraken, Alpaca
+
+Three more accounts on the same contract, their readings ported from the PHP adapters (`symfony-remote-market-broker-okx`, `-kraken`, `-alpaca`) — the same endpoints, the same names of markets. Each is built with the account's keys and refuses every call that needs them as not configured without (`BrokerNotConfiguredException`), nothing sent.
+
+**What is proven.** Their readings were run against real accounts; their tests exercise every action on a scripted transport. **Not one real order was ever sent through them**: until one is — an application's smoke test, a handful of orders as small as the broker takes them — their orders are written, not proven, and an application should hold no real account on them.
+
+| | `OkxBroker` | `KrakenBroker` | `AlpacaBroker` |
+|---|---|---|---|
+| Keys | `api_key`, `api_secret`, `passphrase`; `url` (OKX serves accounts from several domains), `position_mode`, `margin_mode`, `demo` | `api_key`, `api_secret`; `quote_currency` (`USD`) | `api_key`, `api_secret`; `base_url` (a paper key answers on `paper-api.alpaca.markets` only) |
+| Markets listed | Spot pairs and swaps, under OKX's names (`BTC-USDT`, `BTC-USDT-SWAP`) | Spot pairs, as Kraken's websocket names them (`XBT/USD`) | Shares (`SPY`); a share sold in fractions counted to nine decimals |
+| Orders placed on | Linear perpetual swaps only; a spot pair is refused before anything is sent | Spot; nothing sold short | Shares |
+| Quantities | In the base asset: OKX's sizes in contracts (`ctVal`) brought to it both ways | In the base asset | In shares |
+| Positions | Its swaps' | What the account holds of each asset, read as a long position on that asset's market against `quote_currency`; cash is none | Its positions |
+| An order's name | `clOrdId`, or `algoClOrdId` for one waiting for a trigger; read back by either | `cl_ord_id` | `client_order_id` |
+| At the market | Taken at once within OKX's price limits, the rest dropped; what it traded read back | Read back by its id before anything is answered | Comes back `open`: Alpaca fills after it answers, and waits for the open when the market is closed |
+| Waiting for a trigger | An algo order (`conditional`), a market order once set off | `stop-loss`, `take-profit` | A `stop`; a target is a `limit` order at its trigger, Alpaca having none going to the market once touched |
+| Only reducing | `reduceOnly` | No such flag: a sale sells what is held | No such flag |
+| The request's deadline | `expTime` | `deadline` | None |
+| Replacing a resting order | Taken off, then placed anew: refused as `gone` once the first is done | The same | In one action, under a new name |
+| Also | Leverage read and set (`AbstractLeverageGateway`) | Fees asked in the quote currency, so that what is bought is what is held | The account's own shorting and leverage as its capabilities |
+
+What an engine should know of Alpaca before holding an account there: a stop and a target cannot both rest on the same shares (the second is refused); an order opposite a resting one is refused as a wash trade; a fraction of a share takes orders for the day only; and with no order only reducing, a stop left after its position is gone can open a short.
+
 ## Testing against a broker that fails
 
 `FakeBroker` gives every reading from memory: set its `prices`, `markets`, `fees`, or make it `unreachable`.

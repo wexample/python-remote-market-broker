@@ -43,6 +43,7 @@ from wexample_remote_market_broker.classes.account_fill import AccountFill
 from wexample_remote_market_broker.classes.account_order import AccountOrder
 from wexample_remote_market_broker.classes.account_position import AccountPosition
 from wexample_remote_market_broker.classes.action_allowance import ActionAllowance
+from wexample_remote_market_broker.classes.alpaca_broker import AlpacaBroker
 from wexample_remote_market_broker.classes.broker_capabilities import BrokerCapabilities
 from wexample_remote_market_broker.classes.broker_fees import BrokerFees
 from wexample_remote_market_broker.classes.fake_broker import FakeBroker
@@ -52,7 +53,9 @@ from wexample_remote_market_broker.classes.hyperliquid_signer import Hyperliquid
 from wexample_remote_market_broker.classes.in_memory_paper_ledger import (
     InMemoryPaperLedger,
 )
+from wexample_remote_market_broker.classes.kraken_broker import KrakenBroker
 from wexample_remote_market_broker.classes.listed_market import ListedMarket
+from wexample_remote_market_broker.classes.okx_broker import OkxBroker
 from wexample_remote_market_broker.classes.order_request import OrderRequest
 from wexample_remote_market_broker.classes.paper_account_state import PaperAccountState
 from wexample_remote_market_broker.classes.paper_broker import PaperBroker
@@ -95,6 +98,7 @@ __all__ = [
     "AccountOrder",
     "AccountPosition",
     "ActionAllowance",
+    "AlpacaBroker",
     "BrokerCapabilities",
     "BrokerException",
     "BrokerFees",
@@ -107,9 +111,11 @@ __all__ = [
     "HyperliquidBroker",
     "HyperliquidSigner",
     "InMemoryPaperLedger",
+    "KrakenBroker",
     "ListedMarket",
     "MarginMode",
     "MarketKind",
+    "OkxBroker",
     "OrderRequest",
     "OrderStatus",
     "OrderType",
