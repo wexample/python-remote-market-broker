@@ -137,12 +137,12 @@ class Kraken:
     def calls(self, name: str) -> list[dict[str, Any]]:
         return [asked for asked in self.asked if asked["name"] == name]
 
+    def posts(self) -> list[str]:
+        return [asked["name"] for asked in self.asked if asked["method"] == "POST"]
+
     def sent(self, name: str) -> list[dict[str, str]]:
         """What each call of an endpoint said, its nonce apart."""
         return [{key: value for key, value in asked["body"].items() if key != "nonce"} for asked in self.calls(name)]
-
-    def posts(self) -> list[str]:
-        return [asked["name"] for asked in self.asked if asked["method"] == "POST"]
 
 
 def make(keys: bool = True, **options: Any) -> tuple[KrakenBroker, Kraken, Clock]:

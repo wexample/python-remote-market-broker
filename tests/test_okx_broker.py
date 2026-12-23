@@ -142,11 +142,11 @@ class Okx:
         response._content = body.encode() if isinstance(body, str) else json.dumps(body).encode()
         return response
 
-    def on(self, method: str, path: str, *answers: Any) -> None:
-        self.said[(method, path)] = answers[0] if len(answers) == 1 else Turns(answers)
-
     def gets(self, path: str) -> list[Asked]:
         return [asked for asked in self.asked if asked.method == "GET" and asked.path == path]
+
+    def on(self, method: str, path: str, *answers: Any) -> None:
+        self.said[(method, path)] = answers[0] if len(answers) == 1 else Turns(answers)
 
     def posts(self, path: str | None = None) -> list[Asked]:
         return [asked for asked in self.asked if asked.method == "POST" and path in (None, asked.path)]
