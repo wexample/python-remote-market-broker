@@ -43,6 +43,9 @@ from wexample_remote_market_broker.classes.abstract_position_reader import (
 from wexample_remote_market_broker.classes.abstract_price_reader import (
     AbstractPriceReader,
 )
+from wexample_remote_market_broker.classes.abstract_reading_budget import (
+    AbstractReadingBudget,
+)
 from wexample_remote_market_broker.classes.account_balance import AccountBalance
 from wexample_remote_market_broker.classes.account_fill import AccountFill
 from wexample_remote_market_broker.classes.account_order import AccountOrder
@@ -97,6 +100,7 @@ class PaperBroker(
     AbstractFeeReader,
     AbstractLeverageGateway,
     AbstractAllowanceReader,
+    AbstractReadingBudget,
     BaseClass,
 ):
     """A simulated account at a broker: its orders are never sent, they are
@@ -159,6 +163,10 @@ class PaperBroker(
         if order["type"] == OrderType.TAKE_PROFIT_MARKET.value:
             return price >= trigger if sells else price <= trigger
         return price <= trigger if sells else price >= trigger
+
+    def can_spare_reading(self) -> bool:
+        """As its source says: its prices are read there, on that account's share."""
+        return self.source.can_spare_reading() if isinstance(self.source, AbstractReadingBudget) else True
 
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
         def work(state: PaperAccountState) -> None:

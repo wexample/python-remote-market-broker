@@ -40,10 +40,16 @@ from wexample_remote_market_broker.classes.abstract_position_reader import (
 from wexample_remote_market_broker.classes.abstract_price_reader import (
     AbstractPriceReader,
 )
+from wexample_remote_market_broker.classes.abstract_reading_budget import (
+    AbstractReadingBudget,
+)
 from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
 from wexample_remote_market_broker.exception.broker_refusal_exception import (
     BrokerRefusalException,
+)
+from wexample_remote_market_broker.exception.broker_throttled_exception import (
+    BrokerThrottledException,
 )
 
 if TYPE_CHECKING:
@@ -76,17 +82,20 @@ class FaultyBroker(
     AbstractFeeReader,
     AbstractLeverageGateway,
     AbstractAllowanceReader,
+    AbstractReadingBudget,
     BaseClass,
 ):
     """A broker that fails when told to: every call goes through to the broker
     it wraps, but for the ones a test scripted. What an engine is proved against
-    — the three ways a call to a broker goes wrong:
+    — the ways a call to a broker goes wrong:
 
     - `refuse()`: the broker says no, nothing is done;
     - `fail()`: the request never reaches the broker, nothing is done, and
       nothing says so;
     - `fail(after=True)`: the broker does what was asked and the answer is
-      lost — an order placed that its sender knows nothing of.
+      lost — an order placed that its sender knows nothing of;
+    - `throttle()`: the account has read its share, the broker is not asked;
+      and `spare`, whether a reading that can wait may go.
 
     Each fault is used up by the calls it was scripted for, in the order they
     were scripted; `skip` lets as many calls through first — the third order
@@ -95,6 +104,10 @@ class FaultyBroker(
     broker: Any = public_field(description="The broker every call goes through to.")
     calls: list[str] = public_field(factory=list, description="The methods called, in order: what a test counts.")
     faults: list[dict[str, Any]] = public_field(factory=list, description="The faults scripted and not yet used up.")
+    spare: bool = public_field(default=True, description="Whether a reading that can wait may be asked now: what a test says.")
+
+    def can_spare_reading(self) -> bool:
+        return self.spare
 
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
         return self._through("cancel_order", lambda: self.broker.cancel_order(symbol, client_order_id, external_id))
@@ -157,6 +170,11 @@ class FaultyBroker(
 
     def set_leverage(self, symbol: str, leverage: int) -> None:
         return self._through("set_leverage", lambda: self.broker.set_leverage(symbol, leverage))
+
+    def throttle(self, method: str, times: int = 1, skip: int = 0) -> FaultyBroker:
+        """The next `times` calls of `method` — past the first `skip` — are not sent: the account has read its share."""
+        self.faults.append({"method": method, "after": False, "times": times, "skip": skip, "exception": lambda: BrokerThrottledException(message="The account's share of readings is spent.")})
+        return self
 
     def _through(self, method: str, call: Callable[[], T]) -> T:
         self.calls.append(method)

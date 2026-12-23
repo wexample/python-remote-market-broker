@@ -18,6 +18,9 @@ from wexample_remote_market_broker.exception.broker_exception import BrokerExcep
 from wexample_remote_market_broker.exception.broker_refusal_exception import (
     BrokerRefusalException,
 )
+from wexample_remote_market_broker.exception.broker_throttled_exception import (
+    BrokerThrottledException,
+)
 
 
 def buy(client_order_id: str) -> OrderRequest:
@@ -85,3 +88,21 @@ def test_it_is_the_broker_it_wraps_to_whoever_asks() -> None:
     assert faulty.place_order(buy("a")).status is OrderStatus.FILLED
     assert faulty.calls == ["place_order"]
 
+
+
+def test_a_reading_throttled_is_not_sent_and_says_so_in_its_own_way() -> None:
+    faulty = make().throttle("read_positions")
+
+    with pytest.raises(BrokerThrottledException):
+        faulty.read_positions()
+    assert faulty.read_positions() == []
+
+
+def test_whether_a_reading_that_can_wait_may_go_is_what_a_test_says() -> None:
+    faulty = make()
+
+    assert faulty.can_spare_reading()
+    faulty.spare = False
+    assert not faulty.can_spare_reading()
+    # A simulated account says what its source says: none counting, always.
+    assert faulty.broker.can_spare_reading()

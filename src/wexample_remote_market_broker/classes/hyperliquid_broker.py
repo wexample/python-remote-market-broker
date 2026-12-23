@@ -41,6 +41,9 @@ from wexample_remote_market_broker.classes.abstract_position_reader import (
 from wexample_remote_market_broker.classes.abstract_price_reader import (
     AbstractPriceReader,
 )
+from wexample_remote_market_broker.classes.abstract_reading_budget import (
+    AbstractReadingBudget,
+)
 from wexample_remote_market_broker.classes.account_fill import AccountFill
 from wexample_remote_market_broker.classes.account_order import AccountOrder
 from wexample_remote_market_broker.classes.account_position import AccountPosition
@@ -87,6 +90,9 @@ from wexample_remote_market_broker.exception.broker_not_configured_exception imp
 from wexample_remote_market_broker.exception.broker_refusal_exception import (
     BrokerRefusalException,
 )
+from wexample_remote_market_broker.exception.broker_throttled_exception import (
+    BrokerThrottledException,
+)
 from wexample_remote_market_broker.helper.amount import decimal_amount, plain
 from wexample_remote_market_broker.helper.hyperliquid import (
     client_order_id_of,
@@ -115,6 +121,7 @@ class HyperliquidBroker(
     AbstractOrderReader,
     AbstractLeverageGateway,
     AbstractAllowanceReader,
+    AbstractReadingBudget,
     AbstractGateway,
 ):
     """An account at Hyperliquid: its perpetuals on the main exchange and on the
@@ -142,9 +149,18 @@ class HyperliquidBroker(
 
     Hyperliquid counts what an address asks, by weight, a minute: this account
     asks within `weight_per_minute`, its share of it — the processes sharing an
-    address share its allowance —, and fails a reading past it rather than be
-    refused by Hyperliquid for all of them. Actions are never held back here:
-    there are few, and they are what closes."""
+    address share its allowance —, and fails a reading past it
+    (`BrokerThrottledException`) rather than be refused by Hyperliquid for all
+    of them. A reading of several requests is weighed whole before its first:
+    it goes whole or not at all, and one that did not go has spent nothing.
+    The upper part of the share alone is for the readings that can wait
+    (`can_spare_reading`): what is under `spare_above` is kept for those that
+    cannot. Actions are never held back here: there are few, and they are
+    what closes.
+
+    What an order traded is what the account's fills of it say, never what its
+    status lets suppose: one only reducing stops at what the account holds, and
+    Hyperliquid says it `filled` all the same."""
 
     NAME: ClassVar[str] = HYPERLIQUID_NAME
     KEY: ClassVar[str] = HYPERLIQUID_KEY
@@ -161,11 +177,14 @@ class HyperliquidBroker(
     )
     prices_seconds: float = public_field(default=1.0, description="How long an exchange's prices are kept before they are read again.")
     signer: Any = public_field(default=None, description="What signs its actions (HyperliquidSigner); none, an account read only.")
+    spare_above: Decimal = public_field(
+        default=Decimal("0.5"), converter=decimal_amount, description="The share of what it may read a minute kept for the readings that cannot wait: one that can goes only while more is left."
+    )
     slippage: Decimal = public_field(default=Decimal("0.05"), converter=decimal_amount, description="How far off the mid an order at the market may be filled, a share of it.")
     trigger_slippage: Decimal = public_field(
         default=Decimal("0.005"), converter=decimal_amount, description="How far past its trigger an order set off may be filled, a share of it."
     )
-    triggered_grace: float = public_field(default=10.0, description="How long, in seconds, an order set off is waited for to be filled before what is left of it is said dropped.")
+    triggered_grace: float = public_field(default=10.0, description="How long, in seconds, an order ended is waited for its fills to show before what they say is taken as all it traded.")
     weight_per_minute: int = public_field(default=600, description="What this account's readings may weigh a minute, of the 1200 Hyperliquid allows its address.")
     _fees: tuple[float, BrokerFees] | None = private_field(default=None, description="The account's rates as last read, and when.")
     _leverages: dict[str, tuple[float, dict[str, Any]]] = private_field(factory=dict, description="How its markets are set, as last read, and when.")
@@ -220,6 +239,9 @@ class HyperliquidBroker(
             return OrderType.STOP_LIMIT
         # An order at the market is a limit there, taken at once or dropped.
         return OrderType.MARKET if kind == "Market" or tif in ("Ioc", "FrontendMarket") else OrderType.LIMIT
+
+    def can_spare_reading(self) -> bool:
+        return self._weight_left() > float(self.weight_per_minute * self.spare_above)
 
     def cancel_order(self, symbol: str, client_order_id: str | None = None, external_id: str | None = None) -> None:
         asset = self._market(symbol)["asset"]
@@ -319,8 +341,9 @@ class HyperliquidBroker(
 
     def read_open_orders(self) -> list[AccountOrder]:
         orders = []
+        self._weigh(HYPERLIQUID_INFO_WEIGHT * len(self.dexes))
         for dex in self.dexes:
-            for order in self._info({"type": "frontendOpenOrders", "user": self._account(), **self._dex(dex)}) or []:
+            for order in self._info({"type": "frontendOpenOrders", "user": self._account(), **self._dex(dex)}, weighed=True) or []:
                 orders.append(self._order_of(order, HYPERLIQUID_STATUS_OPEN, int(order["timestamp"])))
         return orders
 
@@ -332,8 +355,9 @@ class HyperliquidBroker(
 
     def read_positions(self) -> list[AccountPosition]:
         positions = []
+        self._weigh(HYPERLIQUID_LIGHT_WEIGHT * len(self.dexes))
         for dex in self.dexes:
-            state = self._info({"type": "clearinghouseState", "user": self._account(), **self._dex(dex)})
+            state = self._info({"type": "clearinghouseState", "user": self._account(), **self._dex(dex)}, weighed=True)
             for asset in state.get("assetPositions", []):
                 held = asset["position"]
                 size = decimal_amount(held["szi"], "szi")
@@ -410,24 +434,28 @@ class HyperliquidBroker(
             raise self._refusal(str(said.get("response")), names_an_order)
         return said.get("response")
 
-    def _filled(self, order: dict[str, Any], stamp: int) -> tuple[Decimal, Decimal | None]:
+    def _filled(self, order: dict[str, Any], stamp: int, asked: Decimal) -> tuple[Decimal, Decimal | None]:
         """What an order traded, by the account's fills of it: how much, at what price
-        on average. Looked for around the moment it was set off, then since it
-        was placed."""
+        on average. Looked for around the moment it ended; where that says less
+        than it asked, since it was placed — every fill it ever had."""
+        traded, average = Decimal(0), None
         for date_from, date_to in ((moment_of(stamp - FILLS_WINDOW), moment_of(stamp + FILLS_WINDOW)), (moment_of(order["timestamp"]), None)):
             fills = [fill for fill in self.read_fills(date_from, date_to) if fill.order_id == str(order["oid"])]
             if fills:
                 traded = sum((fill.quantity for fill in fills), Decimal(0))
-                return traded, sum((fill.quantity * fill.price for fill in fills), Decimal(0)) / traded
-        return Decimal(0), None
+                average = sum((fill.quantity * fill.price for fill in fills), Decimal(0)) / traded
+            if traded >= asked:
+                break
+        return traded, average
 
     # The wire
-    def _info(self, payload: dict[str, Any], items: int | None = None) -> Any:
+    def _info(self, payload: dict[str, Any], items: int | None = None, weighed: bool = False) -> Any:
         """A reading. Weighed first against the account's share of what its address
-        may ask: past it, it fails here rather than at Hyperliquid for every
-        process of the address."""
-        weight = HYPERLIQUID_LIGHT_WEIGHT if payload["type"] in HYPERLIQUID_LIGHT_INFO_TYPES else HYPERLIQUID_INFO_WEIGHT
-        self._weigh(weight)
+        may ask — unless `weighed` already, with the others of its reading —:
+        past it, it fails here rather than at Hyperliquid for every process of
+        the address."""
+        if not weighed:
+            self._weigh(HYPERLIQUID_LIGHT_WEIGHT if payload["type"] in HYPERLIQUID_LIGHT_INFO_TYPES else HYPERLIQUID_INFO_WEIGHT)
         response = self._post("/info", payload)
         if response.status_code >= 400:
             raise BrokerException(message=f"Hyperliquid answered {response.status_code} to {payload['type']}: {response.text[:200]}")
@@ -458,14 +486,16 @@ class HyperliquidBroker(
         if self._markets_at is not None and stamp - self._markets_at < self.MARKETS_SECONDS:
             return
         offsets = {HYPERLIQUID_MAIN_DEX: 0}
-        if any(dex != HYPERLIQUID_MAIN_DEX for dex in self.dexes):
-            builders = [exchange["name"] for exchange in self._info({"type": "perpDexs"}) if exchange]
+        with_builders = any(dex != HYPERLIQUID_MAIN_DEX for dex in self.dexes)
+        self._weigh(HYPERLIQUID_INFO_WEIGHT * (len(self.dexes) + (1 if with_builders else 0)))
+        if with_builders:
+            builders = [exchange["name"] for exchange in self._info({"type": "perpDexs"}, weighed=True) if exchange]
             offsets.update({name: HYPERLIQUID_BUILDER_ASSET_OFFSET + index * HYPERLIQUID_BUILDER_ASSET_STEP for index, name in enumerate(builders)})
         markets: dict[str, dict[str, Any]] = {}
         for dex in self.dexes:
             if dex not in offsets:
                 raise BrokerException(message=f"Hyperliquid has no exchange {dex}.")
-            for index, perpetual in enumerate(self._info({"type": "meta", **self._dex(dex)}).get("universe", [])):
+            for index, perpetual in enumerate(self._info({"type": "meta", **self._dex(dex)}, weighed=True).get("universe", [])):
                 name = perpetual["name"]
                 decimals = int(perpetual["szDecimals"])
                 markets[name] = {
@@ -504,31 +534,34 @@ class HyperliquidBroker(
 
     def _order_of(self, order: dict[str, Any], status: str, stamp: int) -> AccountOrder:
         """An order as Hyperliquid tells it, in the contract's words. What was filled
-        of one no longer open is read from the account's fills: Hyperliquid says
-        an order set off `triggered`, whatever it then traded."""
+        of one no longer open is read from the account's fills, and from them
+        alone: Hyperliquid says an order set off `triggered` whatever it then
+        traded, and one only reducing `filled` once it traded what the account
+        held, however much less than it asked."""
         asked = decimal_amount(order["origSz"], "origSz")
         left = decimal_amount(order["sz"], "sz")
         filled, average, reason = asked - left, None, None
         if status == HYPERLIQUID_STATUS_OPEN:
             state = OrderStatus.OPEN
         elif status in (HYPERLIQUID_STATUS_FILLED, HYPERLIQUID_STATUS_TRIGGERED):
-            filled, average = self._filled(order, stamp)
-            if status == HYPERLIQUID_STATUS_FILLED and filled < asked:
-                # Said filled, it is, whole — its fills too old to be read still, its limit stands for its price.
-                filled, average = asked, average if average is not None else decimal_amount(order["limitPx"], "limitPx")
+            filled, average = self._filled(order, stamp, asked)
             if filled >= asked:
                 state = OrderStatus.FILLED
             elif (milliseconds_of(self.clock()) - stamp) / 1000 < self.triggered_grace:
-                # Set off a moment ago: what it trades is still on its way.
+                # Ended a moment ago: what it traded may still be on its way.
                 state = OrderStatus.OPEN
+            elif status == HYPERLIQUID_STATUS_FILLED and filled == 0:
+                # Said filled and not one of its fills left to read — too old —: whole, its limit standing for its price.
+                filled, average, state = asked, decimal_amount(order["limitPx"], "limitPx"), OrderStatus.FILLED
             else:
+                # It ended having traded that much, and no more.
                 state, reason = OrderStatus.CANCELLED, f"{status}, not filled whole"
         elif status.lower().endswith("rejected"):
             state, reason, filled = OrderStatus.REFUSED, status, Decimal(0)
         else:
             state, reason = OrderStatus.CANCELLED, status
         if filled > 0 and average is None:
-            filled, average = self._filled(order, stamp)
+            filled, average = self._filled(order, stamp, filled)
         kind = str(order.get("orderType", ""))
         return AccountOrder(
             external_id=str(order["oid"]),
@@ -585,15 +618,22 @@ class HyperliquidBroker(
             raise BrokerException(message=f"Hyperliquid is out of reach: {error}") from error
 
     def _weigh(self, weight: int) -> None:
+        """What a reading weighs taken off what the account may still read, or the
+        reading failed with nothing taken: what was left goes on filling up."""
+        # One weighing more than the whole share goes once all of it is there: it would never otherwise.
+        if self._weight_left() < min(weight, self.weight_per_minute):
+            raise BrokerThrottledException(message="This account's share of what its address may ask Hyperliquid a minute is spent.")
+        self._weight -= weight
+
+    def _weight_left(self) -> float:
+        """What the account may still read now: its share a minute, given back as time passes."""
         stamp = self.clock().timestamp()
         if self._weight is None:
             self._weight = float(self.weight_per_minute)
         else:
             self._weight = min(float(self.weight_per_minute), self._weight + (stamp - self._weight_at) * self.weight_per_minute / 60)
         self._weight_at = stamp
-        if self._weight < weight:
-            raise BrokerException(message="This account's share of what its address may ask Hyperliquid a minute is spent.")
-        self._weight -= weight
+        return self._weight
 
     # What an order is, there and here
     def _wire(self, request: OrderRequest) -> dict[str, Any]:

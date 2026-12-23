@@ -16,6 +16,7 @@ from wexample_remote_market_broker import (
     BrokerException,
     BrokerNotConfiguredException,
     BrokerRefusalException,
+    BrokerThrottledException,
     FillSide,
     MarketKind,
     OrderRequest,
@@ -450,12 +451,57 @@ def test_an_order_hyperliquid_dropped_says_why_in_its_word(said: str, status: Or
 
 def test_an_order_said_filled_whose_fills_are_too_old_to_read_is_filled_at_its_limit() -> None:
     broker, hyperliquid, _, _ = make()
-    hyperliquid.info["orderStatus"] = held("filled", {"sz": "0.0", "limitPx": "94525.0"})
+    hyperliquid.info["orderStatus"] = held("filled", {"sz": "0.0", "limitPx": "94525.0"}, stamp=NOW_MS - 86_400_000)
     hyperliquid.info["userFillsByTime"] = []
 
     order = broker.read_order("BTC", NAME)
 
     assert (order.status, order.filled_quantity, order.average_price) == (OrderStatus.FILLED, Decimal("0.01"), Decimal("94525.0"))
+
+
+def test_an_order_only_reducing_said_filled_for_less_than_it_asked_ends_with_what_it_traded() -> None:
+    # As Hyperliquid tells a stop set off for more than the account still held: `filled`, nothing left of it,
+    # and one fill for what there was to reduce.
+    broker, hyperliquid, _, _ = make()
+    stop = {"isTrigger": True, "triggerPx": "85.117", "orderType": "Stop Market", "tif": None, "side": "B", "origSz": "0.126", "sz": "0.0", "limitPx": "85.5"}
+    hyperliquid.info["orderStatus"] = held("filled", stop, stamp=NOW_MS - 60_000)
+    hyperliquid.info["userFillsByTime"] = [fill(1, "0.006", "85.17")]
+
+    order = broker.read_order("BTC", NAME)
+
+    assert (order.status, order.quantity, order.filled_quantity, order.average_price) == (OrderStatus.CANCELLED, Decimal("0.126"), Decimal("0.006"), Decimal("85.17"))
+    assert order.reason == "filled, not filled whole"
+
+
+def test_an_order_said_filled_a_moment_ago_waits_for_its_fills_to_show() -> None:
+    broker, hyperliquid, _, clock = make()
+    hyperliquid.info["orderStatus"] = held("filled", {"sz": "0.0"}, stamp=NOW_MS - 2000)
+    hyperliquid.info["userFillsByTime"] = [fill(1, "0.004", "100000")]
+
+    soon = broker.read_order("BTC", NAME)
+    assert (soon.status, soon.filled_quantity) == (OrderStatus.OPEN, Decimal("0.004"))
+
+    # The rest of them shown: filled.
+    hyperliquid.info["userFillsByTime"] = [fill(1, "0.004", "100000"), fill(2, "0.006", "100010")]
+    assert broker.read_order("BTC", NAME).status is OrderStatus.FILLED
+
+    # None other ten seconds on: it traded that much.
+    hyperliquid.info["userFillsByTime"] = [fill(1, "0.004", "100000")]
+    clock.now += timedelta(seconds=20)
+    later = broker.read_order("BTC", NAME)
+    assert (later.status, later.filled_quantity, later.reason) == (OrderStatus.CANCELLED, Decimal("0.004"), "filled, not filled whole")
+
+
+def test_what_an_order_traded_is_read_since_it_was_placed_where_the_moment_it_ended_says_less() -> None:
+    broker, hyperliquid, _, _ = make()
+    hyperliquid.info["orderStatus"] = held("filled", {"sz": "0.0"}, stamp=NOW_MS - 60_000)
+    # Around the moment it ended, its last fill alone; since it was placed, the one before too.
+    hyperliquid.info["userFillsByTime"] = lambda payload: [fill(2, "0.006", "100010")] if "endTime" in payload else [fill(1, "0.004", "100000"), fill(2, "0.006", "100010")]
+
+    order = broker.read_order("BTC", NAME)
+
+    assert (order.status, order.filled_quantity, order.average_price) == (OrderStatus.FILLED, Decimal("0.01"), Decimal("100006"))
+    assert len(hyperliquid.readings("userFillsByTime")) == 2
 
 
 def test_every_order_resting_on_its_exchanges_is_read_whoever_placed_it() -> None:
@@ -586,11 +632,11 @@ def test_its_readings_stay_within_its_share_of_what_its_address_may_ask() -> Non
     broker.read_allowance()
     broker.read_allowance()
     broker.read_price("BTC")
-    # Two heavy readings and a light one, forty-two: nothing more leaves, heavy or light.
-    with pytest.raises(BrokerException) as failure:
+    # Two heavy readings and a light one, forty-two: nothing more leaves, heavy or light — throttled here,
+    # no silence of Hyperliquid's and no refusal.
+    with pytest.raises(BrokerThrottledException):
         broker.read_allowance()
-    assert not isinstance(failure.value, BrokerRefusalException)
-    with pytest.raises(BrokerException):
+    with pytest.raises(BrokerThrottledException):
         broker.read_price("BTC")
     assert len(hyperliquid.asked) == 3
 
@@ -598,6 +644,59 @@ def test_its_readings_stay_within_its_share_of_what_its_address_may_ask() -> Non
     clock.now += timedelta(seconds=30)
     broker.read_allowance()
     assert len(hyperliquid.asked) == 4
+
+
+def test_a_reading_of_several_requests_goes_whole_or_not_at_all() -> None:
+    broker, hyperliquid, _, clock = make(weight_per_minute=60)
+    hyperliquid.info["frontendOpenOrders"] = []
+    hyperliquid.info["userRateLimit"] = {"nRequestsUsed": 1, "nRequestsCap": 2}
+
+    # Sixty: the orders resting on its two exchanges, forty; twenty left.
+    broker.read_open_orders()
+    assert len(hyperliquid.asked) == 2
+
+    # Forty again: not one of its two requests leaves, and what was left is not spent — a lighter reading goes.
+    with pytest.raises(BrokerThrottledException):
+        broker.read_open_orders()
+    assert len(hyperliquid.asked) == 2
+    broker.read_allowance()
+    assert len(hyperliquid.asked) == 3
+
+    # Forty given back, forty seconds on: whole.
+    clock.now += timedelta(seconds=40)
+    broker.read_open_orders()
+    assert len(hyperliquid.asked) == 5
+
+
+def test_a_reading_heavier_than_its_whole_share_goes_once_all_of_it_is_there() -> None:
+    # Its markets listed on two exchanges weigh sixty: more than this account may ever have at once.
+    broker, hyperliquid, _, clock = make(weight_per_minute=42)
+
+    assert len(broker.read_markets()) > 0
+    with pytest.raises(BrokerThrottledException):
+        broker.read_price("BTC")
+
+    # What it took past its share is given back first.
+    clock.now += timedelta(seconds=30)
+    broker.read_price("BTC")
+
+
+def test_a_reading_that_can_wait_goes_only_while_more_than_half_its_share_is_left() -> None:
+    broker, hyperliquid, _, clock = make(weight_per_minute=100)
+    hyperliquid.info["userRateLimit"] = {"nRequestsUsed": 1, "nRequestsCap": 2}
+
+    assert broker.can_spare_reading()
+    broker.read_allowance()
+    broker.read_allowance()
+    assert broker.can_spare_reading()
+    # Forty left of a hundred: kept for what cannot wait.
+    broker.read_allowance()
+    assert not broker.can_spare_reading()
+    broker.read_allowance()
+
+    # Given back as time passes.
+    clock.now += timedelta(seconds=20)
+    assert broker.can_spare_reading()
 
 
 def test_whether_hyperliquid_knows_the_account_is_its_status() -> None:
