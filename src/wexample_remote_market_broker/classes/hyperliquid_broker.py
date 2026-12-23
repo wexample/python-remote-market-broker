@@ -177,10 +177,10 @@ class HyperliquidBroker(
     )
     prices_seconds: float = public_field(default=1.0, description="How long an exchange's prices are kept before they are read again.")
     signer: Any = public_field(default=None, description="What signs its actions (HyperliquidSigner); none, an account read only.")
+    slippage: Decimal = public_field(default=Decimal("0.05"), converter=decimal_amount, description="How far off the mid an order at the market may be filled, a share of it.")
     spare_above: Decimal = public_field(
         default=Decimal("0.5"), converter=decimal_amount, description="The share of what it may read a minute kept for the readings that cannot wait: one that can goes only while more is left."
     )
-    slippage: Decimal = public_field(default=Decimal("0.05"), converter=decimal_amount, description="How far off the mid an order at the market may be filled, a share of it.")
     trigger_slippage: Decimal = public_field(
         default=Decimal("0.005"), converter=decimal_amount, description="How far past its trigger an order set off may be filled, a share of it."
     )

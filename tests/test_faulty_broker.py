@@ -50,6 +50,15 @@ def test_a_fault_scripted_for_several_calls_lasts_as_many() -> None:
     assert faulty.read_positions() == []
 
 
+
+def test_a_reading_throttled_is_not_sent_and_says_so_in_its_own_way() -> None:
+    faulty = make().throttle("read_positions")
+
+    with pytest.raises(BrokerThrottledException):
+        faulty.read_positions()
+    assert faulty.read_positions() == []
+
+
 def test_a_refusal_does_nothing_and_is_used_up() -> None:
     faulty = make().refuse("place_order", "Too many requests.", RefusalKind.RATE_LIMITED)
 
@@ -87,15 +96,6 @@ def test_it_is_the_broker_it_wraps_to_whoever_asks() -> None:
     assert faulty.get_name() == "fake_paper"
     assert faulty.place_order(buy("a")).status is OrderStatus.FILLED
     assert faulty.calls == ["place_order"]
-
-
-
-def test_a_reading_throttled_is_not_sent_and_says_so_in_its_own_way() -> None:
-    faulty = make().throttle("read_positions")
-
-    with pytest.raises(BrokerThrottledException):
-        faulty.read_positions()
-    assert faulty.read_positions() == []
 
 
 def test_whether_a_reading_that_can_wait_may_go_is_what_a_test_says() -> None:
