@@ -1,6 +1,6 @@
 # remote_market_broker
 
-Version: 1.5.1
+Version: 1.6.0
 
 ## Table of Contents
 
