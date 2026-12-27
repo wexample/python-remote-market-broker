@@ -30,6 +30,8 @@ HYPERLIQUID_FILLS_PAGE = 2000
 # What Hyperliquid says of an account that sent more than it allows, and of an order it no longer holds.
 HYPERLIQUID_RATE_LIMITED = ("too many cumulative requests", "rate limited")
 HYPERLIQUID_GONE = ("never placed", "already canceled", "already cancelled", "filled", "cannot modify")
+# An action signed with a moment it may be taken until (`expiresAfter`), reaching it later.
+HYPERLIQUID_EXPIRED = ("already expired",)
 
 # How an order stands there (`orderStatus`), beyond `open` and `filled`: set off, its fills say what it traded.
 HYPERLIQUID_STATUS_OPEN = "open"

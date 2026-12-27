@@ -645,6 +645,16 @@ def test_a_deadline_is_no_further_ahead_than_kraken_takes_one() -> None:
     assert kraken.sent("AddOrder")[0]["deadline"] == "2026-12-23T12:01:00Z"
 
 
+def test_a_request_past_its_deadline_is_refused_as_expired_before_anything_is_sent() -> None:
+    broker, kraken, _ = make()
+
+    with pytest.raises(BrokerRefusalException) as refusal:
+        broker.place_order(market(FillSide.BUY, "0.001", expires_at=NOW))
+
+    assert refusal.value.kind is RefusalKind.EXPIRED
+    assert kraken.sent("AddOrder") == []
+
+
 @pytest.mark.parametrize(
     "request_of",
     [
@@ -658,7 +668,6 @@ def test_a_deadline_is_no_further_ahead_than_kraken_takes_one() -> None:
         lambda: market(FillSide.BUY, "0.123456789"),
         lambda: market(FillSide.BUY, "1.555", symbol="AAPLx/USD"),
         lambda: market(FillSide.BUY, "1", symbol="NOPE/USD"),
-        lambda: market(FillSide.BUY, "0.001", expires_at=NOW),
     ],
 )
 def test_what_its_spot_exchange_cannot_do_is_refused_before_anything_is_sent(request_of: Any) -> None:

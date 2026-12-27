@@ -35,6 +35,8 @@ OKX_OK = "0"
 OKX_RATE_LIMITED = ("50011", "50013", "50040", "50061")
 
 # The codes saying the order named is no longer there: filled, taken off, set off, never placed.
+# Its words for a request reaching it past its deadline (`expTime`): not looked at.
+OKX_EXPIRED = ("50037",)
 OKX_GONE = ("51063", "51400", "51401", "51402", "51405", "51410", "51412", "51416", "51503", "51603")
 
 # The code of a reading that names an order OKX does not know.

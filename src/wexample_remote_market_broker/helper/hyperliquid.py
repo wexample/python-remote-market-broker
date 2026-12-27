@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 
 from wexample_remote_market_broker.const.hyperliquid import (
+    HYPERLIQUID_EXPIRED,
     HYPERLIQUID_GONE,
     HYPERLIQUID_RATE_LIMITED,
 )
@@ -55,4 +56,6 @@ def refusal_kind_of(words: str) -> RefusalKind:
         return RefusalKind.RATE_LIMITED
     if any(part in said for part in HYPERLIQUID_GONE):
         return RefusalKind.GONE
+    if any(part in said for part in HYPERLIQUID_EXPIRED):
+        return RefusalKind.EXPIRED
     return RefusalKind.OTHER

@@ -809,6 +809,16 @@ def test_an_account_holding_both_sides_says_which_one_an_order_trades() -> None:
     assert (stop.position_side, stop.reduce_only) == (PositionSide.LONG, True)
 
 
+def test_a_request_past_its_deadline_is_refused_as_expired_before_anything_is_sent() -> None:
+    broker, okx, _ = make()
+
+    with pytest.raises(BrokerRefusalException, match="Order expired") as refusal:
+        broker.place_order(market(FillSide.BUY, "0.03", expires_at=NOW))
+
+    assert refusal.value.kind is RefusalKind.EXPIRED
+    assert okx.private() == []
+
+
 @pytest.mark.parametrize(
     ("request_", "options", "words"),
     [
@@ -818,7 +828,6 @@ def test_an_account_holding_both_sides_says_which_one_an_order_trades() -> None:
         (market(FillSide.BUY, "100", symbol="BTC-USD-SWAP"), {}, "not sized in its asset"),
         (OrderRequest(symbol=BTC, side=FillSide.BUY, quantity="0.03", type=OrderType.STOP_LIMIT, trigger_price="95000", client_order_id=NAME), {}, "stop_limit are not sent to OKX"),
         (OrderRequest(symbol=BTC, side=FillSide.BUY, quantity="0.03", client_order_id="a-name-with-dashes"), {}, "no name OKX takes"),
-        (market(FillSide.BUY, "0.03", expires_at=NOW), {}, "Order expired"),
         (market(FillSide.BUY, "0.03"), {"margin_mode": MarginMode.CASH}, "cross or isolated margin"),
         (market(FillSide.BUY, "0.03"), {"position_mode": PositionMode.HEDGE}, "told which side an order trades"),
         (market(FillSide.BUY, "0.03", position_side=PositionSide.LONG, reduce_only=True), {"position_mode": PositionMode.HEDGE}, "does not reduce the long one"),
@@ -844,7 +853,7 @@ def test_what_okx_would_not_take_is_refused_before_anything_is_sent(request_: Or
         (refused("50061", "You've reached the maximum order rate limit for this account."), RefusalKind.RATE_LIMITED, "maximum order rate limit"),
         (refused("51008", "Order failed. Insufficient USDT margin in account"), RefusalKind.OTHER, "Order failed. Insufficient USDT margin in account"),
         (refused("51020", "Your order should meet or exceed the minimum order amount."), RefusalKind.OTHER, "minimum order amount"),
-        (no("50037", "Order expired."), RefusalKind.OTHER, "Order expired."),
+        (no("50037", "Order expired."), RefusalKind.EXPIRED, "Order expired."),
         # Said of an order being placed, « does not exist » is no order gone.
         (refused("51603", "Order does not exist."), RefusalKind.OTHER, "Order does not exist."),
         ((400, no("51000", "Parameter posSide error")), RefusalKind.OTHER, "Parameter posSide error"),
@@ -1043,14 +1052,14 @@ def test_an_order_that_rests_no_more_is_not_replaced_and_nothing_is_placed() -> 
 def test_what_could_not_be_sent_is_refused_before_the_old_order_is_touched() -> None:
     broker, okx, _ = make()
 
-    for unsendable in (
-        trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.00015", "96000", name=OTHER),
-        trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.03", "96000", name=OTHER, expires_at=NOW - timedelta(seconds=1)),
-        trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.03", "96000", name=OTHER, symbol="BTC-USDT"),
+    for unsendable, kind in (
+        (trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.00015", "96000", name=OTHER), RefusalKind.OTHER),
+        (trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.03", "96000", name=OTHER, expires_at=NOW - timedelta(seconds=1)), RefusalKind.EXPIRED),
+        (trigger(OrderType.STOP_MARKET, FillSide.SELL, "0.03", "96000", name=OTHER, symbol="BTC-USDT"), RefusalKind.OTHER),
     ):
         with pytest.raises(BrokerRefusalException) as refusal:
             broker.modify_order(BTC, NAME, unsendable)
-        assert refusal.value.kind is RefusalKind.OTHER
+        assert refusal.value.kind is kind
 
     assert okx.posts() == []
 

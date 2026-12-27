@@ -13,6 +13,7 @@ from wexample_remote_market_broker.const.okx import (
     OKX_AMBIGUOUS,
     OKX_AT_MARKET,
     OKX_CONDITIONAL,
+    OKX_EXPIRED,
     OKX_GONE,
     OKX_HEDGE_MODE,
     OKX_LINEAR,
@@ -134,6 +135,8 @@ def okx_refusal_kind(code: str, status: int = 200) -> RefusalKind:
     """What OKX's code for a refusal means to whoever asked."""
     if status == 429 or code in OKX_RATE_LIMITED:
         return RefusalKind.RATE_LIMITED
+    if code in OKX_EXPIRED:
+        return RefusalKind.EXPIRED
     return RefusalKind.GONE if code in OKX_GONE else RefusalKind.OTHER
 
 

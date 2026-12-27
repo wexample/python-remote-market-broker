@@ -726,7 +726,7 @@ class OkxBroker(
         """What may no longer be taken is not sent: OKX holds a plain order to its
         deadline, and says nothing of doing so for one waiting for a trigger."""
         if expires_at is not None and okx_milliseconds(self.clock()) >= okx_milliseconds(expires_at):
-            raise BrokerRefusalException(message="Order expired: its deadline was past before it was sent.")
+            raise BrokerRefusalException(message="Order expired: its deadline was past before it was sent.", kind=RefusalKind.EXPIRED)
 
     # Its markets
     def _instrument(self, symbol: str) -> dict[str, Any] | None:

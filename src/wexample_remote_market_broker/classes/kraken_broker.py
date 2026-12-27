@@ -765,7 +765,7 @@ class KrakenBroker(
         if request.expires_at is not None:
             now = self.clock()
             if request.expires_at <= now:
-                raise BrokerRefusalException(message="The order expired before it was sent to Kraken.")
+                raise BrokerRefusalException(message="The order expired before it was sent to Kraken.", kind=RefusalKind.EXPIRED)
             # No further ahead than Kraken takes one: refused sooner, never later than asked.
             body["deadline"] = kraken_deadline(min(request.expires_at, now + timedelta(seconds=KRAKEN_DEADLINE_MOST)))
         return body

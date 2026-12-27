@@ -324,7 +324,7 @@ class PaperBroker(
         """The order a request makes at that price, once nothing refuses it: its market's smallest order, a
         trigger its price has not passed."""
         if request.expires_at is not None and self.clock() > request.expires_at:
-            raise BrokerRefusalException(message=EXPIRED)
+            raise BrokerRefusalException(message=EXPIRED, kind=RefusalKind.EXPIRED)
         position_side = None if request.position_side is None else request.position_side.value
         self._book(request.symbol, position_side)
         market = self._market(request.symbol)

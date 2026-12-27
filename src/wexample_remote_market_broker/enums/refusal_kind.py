@@ -13,5 +13,8 @@ class RefusalKind(str, Enum):
     # The order named is no longer there — filled, taken off already, never
     # placed: asking again changes nothing, reading it back says how it ended.
     GONE = "gone"
+    # Sent too late: past the moment it could still be taken, it was not looked
+    # at — the same request, sent again in time, may go through.
+    EXPIRED = "expired"
     # Anything else: the request itself is refused, as it is.
     OTHER = "other"

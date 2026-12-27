@@ -275,6 +275,8 @@ def test_a_size_its_market_does_not_count_is_refused_before_anything_is_sent() -
         (ok({"error": "Insufficient margin: order would be filled past the account's margin."}), RefusalKind.OTHER),
         ((429, "rate limited"), RefusalKind.RATE_LIMITED),
         ((422, "Failed to deserialize the JSON body into the target type"), RefusalKind.OTHER),
+        # Signed with a moment it may be taken until, reaching it later: not looked at, sent again in time it may go.
+        ({"status": "err", "response": "Action already expired"}, RefusalKind.EXPIRED),
     ],
 )
 def test_an_answer_saying_no_is_a_refusal_in_hyperliquid_s_words(answer: Any, kind: RefusalKind) -> None:

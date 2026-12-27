@@ -543,17 +543,17 @@ def test_no_answer_that_can_be_read_is_no_refusal_the_order_may_be_there(answer:
 def test_what_alpaca_would_not_take_as_asked_is_refused_before_anything_is_sent() -> None:
     broker, alpaca, clock = make()
 
-    for request in (
+    for request, kind in (
         # More decimals than Alpaca counts: it would cut them off without a word.
-        market(FillSide.BUY, "0.1234567891"),
-        # Past the moment it could still be taken: Alpaca keeps no deadline of its own.
-        market(FillSide.BUY, "1", expires_at=clock.now - timedelta(seconds=1)),
-        OrderRequest(symbol="SPY", side=FillSide.BUY, quantity="1", type=OrderType.LIMIT, client_order_id=NAME),
-        OrderRequest(symbol="SPY", side=FillSide.BUY, quantity="1", type=OrderType.STOP_LIMIT, trigger_price="600", client_order_id=NAME),
+        (market(FillSide.BUY, "0.1234567891"), RefusalKind.OTHER),
+        # Past the moment it could still be taken: Alpaca keeps no deadline of its own. Sent again in time, it may go.
+        (market(FillSide.BUY, "1", expires_at=clock.now - timedelta(seconds=1)), RefusalKind.EXPIRED),
+        (OrderRequest(symbol="SPY", side=FillSide.BUY, quantity="1", type=OrderType.LIMIT, client_order_id=NAME), RefusalKind.OTHER),
+        (OrderRequest(symbol="SPY", side=FillSide.BUY, quantity="1", type=OrderType.STOP_LIMIT, trigger_price="600", client_order_id=NAME), RefusalKind.OTHER),
     ):
         with pytest.raises(BrokerRefusalException) as refusal:
             broker.place_order(request)
-        assert refusal.value.kind is RefusalKind.OTHER
+        assert refusal.value.kind is kind
 
     assert alpaca.asked == []
 
@@ -716,16 +716,16 @@ def test_a_replacing_keeps_its_order_s_kind_side_and_market_or_is_not_sent() -> 
     broker, alpaca, _ = make()
     alpaca.answers[("GET", BY_NAME)] = held()
 
-    for request in (
-        trigger(OrderType.TAKE_PROFIT_MARKET, FillSide.SELL, "10", "610", name=OTHER),
-        trigger(OrderType.STOP_MARKET, FillSide.BUY, "10", "595", name=OTHER),
-        trigger(OrderType.STOP_MARKET, FillSide.SELL, "10", "595", symbol="TLT", name=OTHER),
-        market(FillSide.SELL, "10"),
-        trigger(OrderType.STOP_MARKET, FillSide.SELL, "10", "595", name=OTHER, expires_at=NOW - timedelta(seconds=1)),
+    for request, kind in (
+        (trigger(OrderType.TAKE_PROFIT_MARKET, FillSide.SELL, "10", "610", name=OTHER), RefusalKind.OTHER),
+        (trigger(OrderType.STOP_MARKET, FillSide.BUY, "10", "595", name=OTHER), RefusalKind.OTHER),
+        (trigger(OrderType.STOP_MARKET, FillSide.SELL, "10", "595", symbol="TLT", name=OTHER), RefusalKind.OTHER),
+        (market(FillSide.SELL, "10"), RefusalKind.OTHER),
+        (trigger(OrderType.STOP_MARKET, FillSide.SELL, "10", "595", name=OTHER, expires_at=NOW - timedelta(seconds=1)), RefusalKind.EXPIRED),
     ):
         with pytest.raises(BrokerRefusalException) as refusal:
             broker.modify_order("SPY", NAME, request)
-        assert refusal.value.kind is RefusalKind.OTHER
+        assert refusal.value.kind is kind
 
     assert alpaca.sent("PATCH") == []
 

@@ -501,7 +501,7 @@ class AlpacaBroker(
     def _check_deadline(self, request: OrderRequest) -> None:
         """Alpaca keeps no deadline for a request: one past its own when it is to be sent is not sent."""
         if request.expires_at is not None and self.clock() > request.expires_at:
-            raise BrokerRefusalException(message="The request is past the moment it could still be taken: not sent to Alpaca.")
+            raise BrokerRefusalException(message="The request is past the moment it could still be taken: not sent to Alpaca.", kind=RefusalKind.EXPIRED)
 
     def _find(self, client_order_id: str) -> dict[str, Any] | None:
         """The order its sender named so, as Alpaca tells it; none only where Alpaca

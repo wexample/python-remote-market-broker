@@ -116,7 +116,7 @@ def test_a_request_received_past_its_expiry_is_refused() -> None:
     with pytest.raises(BrokerRefusalException) as refusal:
         paper.place_order(request)
 
-    assert str(refusal.value) == "Action expired."
+    assert str(refusal.value) == "Action expired." and refusal.value.kind is RefusalKind.EXPIRED
     assert paper.read_order("BTC", "a1") is None
 
 
