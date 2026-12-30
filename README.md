@@ -1,6 +1,6 @@
-# remote_market_broker
+# remote-market-broker
 
-Version: 1.6.2
+Version: 1.6.3
 
 ## Table of Contents
 
@@ -76,7 +76,7 @@ This will cause the test suite to fail if coverage drops below 80%.
 
 Current limitations and planned features are tracked in the GitHub issues.
 
-See the [project roadmap](https://github.com/wexample/python-remote_market_broker/issues) for upcoming features and improvements.
+See the [project roadmap](https://github.com/wexample/python-remote-market-broker/issues) for upcoming features and improvements.
 
 ## Status & Compatibility
 
