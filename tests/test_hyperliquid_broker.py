@@ -561,6 +561,19 @@ def test_its_fills_are_read_page_after_page_each_known_by_its_id() -> None:
     assert by_hand.date_executed == NOW + timedelta(seconds=5)
 
 
+def test_a_market_its_exchange_settled_is_told_from_an_order_of_the_account_s() -> None:
+    broker, hyperliquid, _, _ = make()
+    hyperliquid.info["userFillsByTime"] = [
+        fill(1, "1.288", "755.16", coin="xyz:SNDK", cloid=None, dir="Settlement", startPosition="1.288", closedPnl="-18.92072", fee="0.0"),
+        fill(2, "0.001", "100000"),
+    ]
+
+    settled, sold = broker.read_fills(NOW)
+
+    assert (settled.settlement, settled.symbol, settled.side, settled.price, settled.fee, settled.client_order_id) == (True, "xyz:SNDK", FillSide.SELL, Decimal("755.16"), Decimal("0"), None)
+    assert sold.settlement is False
+
+
 def test_several_markets_prices_are_one_answer_by_exchange() -> None:
     broker, hyperliquid, _, _ = make()
 

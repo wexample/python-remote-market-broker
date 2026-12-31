@@ -94,6 +94,69 @@ def test_a_market_taking_less_than_asked_fills_an_order_in_pieces() -> None:
     assert [fill.quantity for fill in paper.read_fills(datetime(2026, 1, 1, tzinfo=UTC)) if fill.client_order_id == "s1"] == [Decimal("0.4"), Decimal("0.4"), Decimal("0.2")]
 
 
+def test_a_market_halted_takes_no_order_and_executes_none() -> None:
+    paper, source, _ = make()
+    paper.place_order(market(FillSide.BUY, "1"))
+    paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "1", "95", reduce_only=True, client_order_id="s1"))
+    paper.halted.add("BTC")
+    source.prices["BTC"] = Decimal("90")
+
+    with pytest.raises(BrokerRefusalException) as refusal:
+        paper.place_order(market(FillSide.BUY, "1"))
+
+    assert str(refusal.value) == "Trading is halted."
+    assert paper.read_order("BTC", "s1").status is OrderStatus.OPEN
+    assert paper.place_order(market(FillSide.BUY, "5", symbol="ETH")).status is OrderStatus.FILLED
+
+    paper.halted.discard("BTC")
+    assert paper.read_order("BTC", "s1").status is OrderStatus.FILLED
+
+
+def test_a_market_settled_closes_what_is_held_there_and_takes_its_orders_off() -> None:
+    paper, source, clock = make()
+    paper.place_order(market(FillSide.BUY, "2"))
+    paper.place_order(market(FillSide.BUY, "5", symbol="ETH"))
+    paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "2", "95", reduce_only=True, client_order_id="s1"))
+    before = paper.read_balance().available
+    # The share is cut in eight: the price now is already the new one, far under the stop.
+    source.prices["BTC"] = Decimal("13")
+
+    settled = paper.settle_market("BTC", Decimal("104"))
+
+    assert [(fill.symbol, fill.side, fill.quantity, fill.price, fill.fee, fill.realized_pnl, fill.order_id, fill.settlement) for fill in settled] == [
+        ("BTC", FillSide.SELL, Decimal("2"), Decimal("104"), Decimal("0"), Decimal("8"), None, True)
+    ]
+    assert paper.read_balance().available == before + Decimal("8")
+    assert [position.symbol for position in paper.read_positions()] == ["ETH"]
+    stop = paper.read_order("BTC", "s1")
+    assert (stop.status, stop.filled_quantity, stop.reason) == (OrderStatus.CANCELLED, Decimal("0"), "market settled")
+    assert [fill.settlement for fill in paper.read_fills(clock.now)] == [False, False, True]
+
+
+def test_a_market_settled_closes_a_short_and_both_sides_of_an_account_holding_them() -> None:
+    paper, _, _ = make(position_mode=PositionMode.HEDGE)
+    paper.place_order(market(FillSide.BUY, "2", position_side=PositionSide.LONG))
+    paper.place_order(market(FillSide.SELL, "1", position_side=PositionSide.SHORT))
+
+    settled = paper.settle_market("BTC", Decimal("90"))
+
+    assert [(fill.side, fill.quantity, fill.realized_pnl) for fill in settled] == [(FillSide.SELL, Decimal("2"), Decimal("-20")), (FillSide.BUY, Decimal("1"), Decimal("10"))]
+    assert paper.read_positions() == []
+
+
+def test_a_market_settled_where_nothing_is_held_changes_nothing() -> None:
+    ledger = InMemoryPaperLedger()
+    paper, _, clock = make(ledger=ledger)
+
+    assert paper.settle_market("BTC", Decimal("104")) == []
+    # An account never opened is not opened by it.
+    assert ledger.load("default") is None
+
+    paper.place_order(market(FillSide.BUY, "5", symbol="ETH"))
+    assert paper.settle_market("BTC", Decimal("104")) == []
+    assert len(paper.read_fills(clock.now)) == 1
+
+
 def test_a_replacement_refused_leaves_the_old_order_resting() -> None:
     paper, _, _ = make()
     paper.place_order(market(FillSide.BUY, "1"))

@@ -65,6 +65,7 @@ from wexample_remote_market_broker.const.hyperliquid import (
     HYPERLIQUID_MAIN_DEX,
     HYPERLIQUID_MIN_NOTIONAL,
     HYPERLIQUID_NAME,
+    HYPERLIQUID_SETTLEMENT,
     HYPERLIQUID_STATUS_FILLED,
     HYPERLIQUID_STATUS_OPEN,
     HYPERLIQUID_STATUS_TRIGGERED,
@@ -212,6 +213,7 @@ class HyperliquidBroker(
             fee=fill.get("fee", "0"),
             fee_currency_code=fill.get("feeToken", HYPERLIQUID_CURRENCY),
             realized_pnl=fill.get("closedPnl"),
+            settlement=fill.get("dir") == HYPERLIQUID_SETTLEMENT,
             date_executed=moment_of(fill["time"]),
             data=fill,
         )

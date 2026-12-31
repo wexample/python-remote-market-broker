@@ -27,6 +27,10 @@ HYPERLIQUID_WEIGHT_PER_MINUTE = 1200
 # The fills one answer holds at most: a full one asks for the next.
 HYPERLIQUID_FILLS_PAGE = 2000
 
+# What a fill says it did (`dir`) when no order of the account's made it: its market halted and settled whole, the
+# position closed at the settlement's price — a share that splits, a market taken off.
+HYPERLIQUID_SETTLEMENT = "Settlement"
+
 # What Hyperliquid says of an account that sent more than it allows, and of an order it no longer holds.
 HYPERLIQUID_RATE_LIMITED = ("too many cumulative requests", "rate limited")
 HYPERLIQUID_GONE = ("never placed", "already canceled", "already cancelled", "filled", "cannot modify")

@@ -27,7 +27,12 @@ class AccountFill(BaseClass):
     on an order placed by hand. `quantity` is above zero, `price` in the
     market's quote currency. `fee` is what the broker kept, in
     `fee_currency_code` — negative for a rebate. `realized_pnl`, when the
-    broker says it, is what the fill closed of a position gained or lost."""
+    broker says it, is what the fill closed of a position gained or lost.
+
+    `settlement` tells the broker's own hand: it closed the position itself, as
+    it settled the whole market — a share that splits, a contract that ends. No
+    order asked for it: an `order_id`, if there is one, is none of the
+    account's."""
 
     client_order_id: str | None = public_field(default=None, description="The id its order's sender gave it.")
     data: dict[str, Any] = public_field(factory=dict, description="The broker's own answer.")
@@ -41,6 +46,7 @@ class AccountFill(BaseClass):
     realized_pnl: Decimal | None = public_field(
         default=None, converter=optional_amount, description="What it closed of a position gained or lost."
     )
+    settlement: bool = public_field(default=False, description="Whether the broker closed the position itself, settling its whole market.")
     side: FillSide = public_field(description="Which way it went.")
     symbol: str = public_field(description="The broker's own name of its market.")
 

@@ -2,7 +2,7 @@
 
 ### A mirror
 
-Every name here is `symfony-remote-market-broker`'s: `AccountFill`, `OrderRequest`, `FillSide`, a PHP `PositionReaderInterface` being `AbstractPositionReader`. What the PHP package does not have yet was added for an engine placing orders: `AccountOrder`, `OrderStatus`, `RefusalKind`, `ActionAllowance`, `AbstractOrderReader`, `AbstractLeverageGateway`, `AbstractAllowanceReader`, `OrderType.TAKE_PROFIT_MARKET`, and on `OrderRequest` a type, a trigger price, `reduce_only`, `client_order_id`, `position_side` and `expires_at`.
+Every name here is `symfony-remote-market-broker`'s: `AccountFill`, `OrderRequest`, `FillSide`, a PHP `PositionReaderInterface` being `AbstractPositionReader`. What the PHP package does not have yet was added for an engine placing orders: `AccountOrder`, `OrderStatus`, `RefusalKind`, `ActionAllowance`, `AbstractOrderReader`, `AbstractLeverageGateway`, `AbstractAllowanceReader`, `OrderType.TAKE_PROFIT_MARKET`, and on `OrderRequest` a type, a trigger price, `reduce_only`, `client_order_id`, `position_side` and `expires_at`; on `AccountFill`, `settlement`.
 
 ### Layout
 
@@ -20,7 +20,7 @@ A market's number in an action is its place on its exchange, delisted ones count
 
 ### The paper account
 
-{{ path('src/wexample_remote_market_broker/classes/paper_broker.py') }} keeps its account as plain data (`PaperAccountState`): each public method loads it from the ledger, looks at the resting orders against the prices now (`_settle`), does what was asked, and saves it — whatever it ends as, a refusal included: the orders set off on the way are kept.
+{{ path('src/wexample_remote_market_broker/classes/paper_broker.py') }} keeps its account as plain data (`PaperAccountState`): each public method loads it from the ledger, looks at the resting orders against the prices now (`_set_off`), does what was asked, and saves it — whatever it ends as, a refusal included: the orders set off on the way are kept. `settle_market` alone does not look at them: it is asked as a market changes price altogether, and a stop would be executed at the new one.
 
 It holds no clock of its own and no thread: time is `clock`, and prices move only when its `source` is read. A test is therefore a sequence of calls, and says the same thing each time it runs.
 

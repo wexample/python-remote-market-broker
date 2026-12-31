@@ -80,11 +80,13 @@ GONE = "Order was never placed, already canceled, or filled."
 NOT_MODIFIABLE = "Cannot modify canceled or filled order."
 RATE_LIMITED = "Too many cumulative requests sent for cumulative volume traded."
 REDUCE_ONLY = "Reduce only order would increase position."
+HALTED = "Trading is halted."
 INVALID_TRIGGER = "Invalid TP/SL price."
 EXPIRED = "Action expired."
 REPLACED = "replaced"
 CANCELLED = "cancelled"
 NOT_FILLED_WHOLE = "not filled whole"
+SETTLED = "market settled"
 
 
 @base_class
@@ -126,7 +128,12 @@ class PaperBroker(
     closing a position whole excepted, as at Hyperliquid —, a trigger its
     price has already passed, an order that only reduces with nothing to
     reduce, a leverage past its most — and, with an `allowance` set, an action
-    past what the account may send, one every `PACE_SECONDS` going through."""
+    past what the account may send, one every `PACE_SECONDS` going through.
+
+    A broker sometimes settles a market itself — a share that splits, a contract
+    that ends: it closes every position there at one price, takes every order
+    off, and keeps the market halted a while. Its source does not tell it:
+    whoever knows of it has it done here (`settle_market`, `halted`)."""
 
     SUFFIX: ClassVar[str] = "_paper"
     # How many ended orders and fills are kept: what a sender that lost track of one reads back.
@@ -142,6 +149,7 @@ class PaperBroker(
         factory=lambda: (lambda: datetime.now(UTC)), description="What time it is: a test's own clock."
     )
     currency_code: str = public_field(default="USD", description="The account's own currency.")
+    halted: set[str] = public_field(factory=set, description="The markets halted now, by symbol: no order is taken there, none resting is executed.")
     kind: MarketKind = public_field(default=MarketKind.PERPETUAL, description="The kind of market its fees are read for.")
     ledger: AbstractPaperLedger = public_field(factory=InMemoryPaperLedger, description="Where its state is kept.")
     liquidity: dict[str, Decimal] = public_field(
@@ -320,11 +328,35 @@ class PaperBroker(
 
         self._acting(work)
 
+    def settle_market(self, symbol: str, price: Decimal) -> list[AccountFill]:
+        """What a broker does of a market it settles: every order resting there
+        taken off, every position closed at that price, at no fee and by no
+        order. What was closed; an account holding nothing there is left as it
+        is. The orders resting are not looked at against the prices first, as
+        any other call does: the price now may already be another one."""
+        state = self.ledger.load(self.account)
+        if state is None:
+            return []
+        for order in state.orders.values():
+            if order["symbol"] == symbol and order["status"] == OrderStatus.OPEN.value:
+                self._end(order, SETTLED)
+        settled = []
+        for book in [book for book in state.positions if book.split("|")[0] == symbol]:
+            position = state.positions.pop(book)
+            held = Decimal(position["quantity"])
+            realized = held * (price - Decimal(position["entry_price"]))
+            state.cash += realized
+            settled.append(self._keep_fill(state, symbol, FillSide.SELL if held > 0 else FillSide.BUY, abs(held), price, Decimal(0), realized))
+        self._save(state)
+        return [self._fill_of(fill) for fill in settled]
+
     def _accepted(self, state: PaperAccountState, request: OrderRequest, price: Decimal) -> dict[str, Any]:
-        """The order a request makes at that price, once nothing refuses it: its market's smallest order, a
-        trigger its price has not passed."""
+        """The order a request makes at that price, once nothing refuses it: a market halted, its market's
+        smallest order, a trigger its price has not passed."""
         if request.expires_at is not None and self.clock() > request.expires_at:
             raise BrokerRefusalException(message=EXPIRED, kind=RefusalKind.EXPIRED)
+        if request.symbol in self.halted:
+            raise BrokerRefusalException(message=HALTED)
         position_side = None if request.position_side is None else request.position_side.value
         self._book(request.symbol, position_side)
         market = self._market(request.symbol)
@@ -440,19 +472,7 @@ class PaperBroker(
         fee = fees.of(price * take, take)
         state.cash += (realized or Decimal(0)) - fee
         state.volume += price * take
-        state.sequence += 1
-        state.fills.append({
-            "external_id": f"{self.get_name()}-{state.sequence}",
-            "order_id": order["external_id"],
-            "client_order_id": order["client_order_id"],
-            "symbol": order["symbol"],
-            "side": order["side"],
-            "quantity": plain(take),
-            "price": plain(price),
-            "fee": plain(fee),
-            "realized_pnl": None if realized is None else plain(realized),
-            "date_executed": self.clock().isoformat(),
-        })
+        self._keep_fill(state, order["symbol"], FillSide(order["side"]), take, price, fee, realized, order)
         filled = Decimal(order["filled_quantity"])
         average = Decimal(order["average_price"] or "0")
         order["average_price"] = plain((filled * average + take * price) / (filled + take))
@@ -476,9 +496,32 @@ class PaperBroker(
             fee=fill["fee"],
             fee_currency_code=self.currency_code,
             realized_pnl=fill["realized_pnl"],
+            # One kept by an older version says nothing of it.
+            settlement=fill.get("settlement", False),
             date_executed=datetime.fromisoformat(fill["date_executed"]),
             data=dict(fill),
         )
+
+    def _keep_fill(
+        self, state: PaperAccountState, symbol: str, side: FillSide, quantity: Decimal, price: Decimal, fee: Decimal, realized: Decimal | None, order: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """One execution kept among the account's: that order's, or the market's settlement where none asked for it."""
+        state.sequence += 1
+        fill = {
+            "external_id": f"{self.get_name()}-{state.sequence}",
+            "order_id": None if order is None else order["external_id"],
+            "client_order_id": None if order is None else order["client_order_id"],
+            "symbol": symbol,
+            "side": side.value,
+            "quantity": plain(quantity),
+            "price": plain(price),
+            "fee": plain(fee),
+            "realized_pnl": None if realized is None else plain(realized),
+            "settlement": order is None,
+            "date_executed": self.clock().isoformat(),
+        }
+        state.fills.append(fill)
+        return fill
 
     def _market(self, symbol: str) -> ListedMarket | None:
         return next((market for market in self.read_markets() if market.symbol == symbol), None)
@@ -488,7 +531,7 @@ class PaperBroker(
         """The account as the ledger holds it — opened with its starting cash the first time —, its resting
         orders looked at against the prices now."""
         state = self.ledger.load(self.account) or PaperAccountState(cash=self.starting_cash, currency_code=self.currency_code)
-        self._settle(state)
+        self._set_off(state)
         return state
 
     def _order_of(self, order: dict[str, Any]) -> AccountOrder:
@@ -534,10 +577,14 @@ class PaperBroker(
         state.fills = state.fills[-self.KEPT:]
         self.ledger.save(self.account, state)
 
-    def _settle(self, state: PaperAccountState) -> None:
+    def _set_off(self, state: PaperAccountState) -> None:
         """Its resting orders looked at against the prices now, the oldest first: one whose trigger is reached
-        is executed, and goes on being until it is filled. Prices out of reach, nothing moves this time."""
-        resting = sorted((order for order in state.orders.values() if order["status"] == OrderStatus.OPEN.value), key=lambda order: int(order["external_id"]))
+        is executed, and goes on being until it is filled — on a market halted, none is. Prices out of reach,
+        nothing moves this time."""
+        resting = sorted(
+            (order for order in state.orders.values() if order["status"] == OrderStatus.OPEN.value and order["symbol"] not in self.halted),
+            key=lambda order: int(order["external_id"]),
+        )
         if not resting:
             return
         try:
