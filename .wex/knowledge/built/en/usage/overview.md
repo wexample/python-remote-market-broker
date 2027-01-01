@@ -48,6 +48,13 @@ An order at the market is executed at once at the price read. One waiting for a 
 
 It refuses what a broker refuses, in Hyperliquid's words: an order under its market's smallest, a trigger its price has already passed, an order that only reduces with nothing to reduce, a leverage past the market's most. Set `allowance` and it counts its actions, one more earned by unit of currency traded, and past them takes one every ten seconds. Set `liquidity` for a market and an order there is filled in pieces. `position_mode=PositionMode.HEDGE` keeps a long and a short side by side.
 
+A broker sometimes settles a market itself: a share that splits, a contract that ends. It closes every position there at one price, at no fee, takes every order off, and keeps the market halted until it reopens. The prices a paper account reads do not tell it — whoever knows of it does:
+
+```python
+paper.settle_market("xyz:SNDK", Decimal("755.16"))   # what was closed, each a fill told `settlement`
+paper.halted.add("xyz:SNDK")                         # no order taken there until it is taken out of it
+```
+
 Its state is kept by a ledger (`AbstractPaperLedger`): in memory by default (`InMemoryPaperLedger`); an app stores `PaperAccountState.to_dict()` where it likes. `seed(positions)` makes an account never opened hold what it held before it was simulated here; one already opened is left as it is.
 
 ## Hyperliquid
@@ -71,6 +78,7 @@ What it does with the contract:
 - **At the market.** A limit taken at once or dropped, priced `slippage` (5 %) off the mid, as Hyperliquid's own interface sends it. What the book did not take comes back `cancelled`, with what was filled.
 - **Waiting for a trigger.** A stop or a target is a market order once set off, bounded `trigger_slippage` (0.5 %) past its trigger. Set off, Hyperliquid says it `triggered`, whatever it then traded: what was filled of it is read from the account's fills, and one that found no taker within `triggered_grace` is `cancelled`.
 - **What an order traded.** Its fills, never what its status lets suppose. An order only reducing stops at what the account holds — two stops set off together for more than it holds, the second trades what is left — and Hyperliquid says it `filled` all the same: it comes back `cancelled`, with what it traded. Ended a moment ago with less than it asked, it is still `open`: its fills may be on their way (`triggered_grace`).
+- **A market settled.** A fill Hyperliquid made itself — the market halted and settled whole, as a builder does of a share that splits — comes with `settlement` true. Its `order_id` is none of the account's, and it carries no name.
 - **Refusals.** Hyperliquid's own words, with what they mean: `rate_limited` for an account past its allowance of actions, `gone` for an order taken off or replaced that is no longer there. An answer that did not come, or cannot be read, is no refusal.
 - **Weight.** Hyperliquid allows an address 1200 a minute, most readings weighing 20. The account asks within `weight_per_minute` (600) — the processes of one address share its allowance, each given its share — and fails a reading past it: `BrokerThrottledException`, nothing asked — no silence of Hyperliquid's. A reading of several requests — the positions or the resting orders of each exchange, the markets listed — is weighed whole before its first: it goes whole or not at all, and one that did not go has spent nothing. The upper part of the share alone is for the readings that can wait: `can_spare_reading()` is false once `spare_above` (half) or less is left, kept for those that cannot. Actions are never held back.
 
