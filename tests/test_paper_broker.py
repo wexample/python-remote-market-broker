@@ -71,29 +71,6 @@ def test_a_leverage_past_the_market_s_most_is_refused() -> None:
     assert paper.read_leverage("BTC") == 5
 
 
-def test_a_market_taking_less_than_asked_fills_an_order_in_pieces() -> None:
-    paper, source, _ = make(liquidity={"BTC": Decimal("0.4")})
-
-    bought = paper.place_order(market(FillSide.BUY, "1"))
-
-    # At the market, what the book does not take is dropped.
-    assert (bought.status, bought.filled_quantity, bought.reason) == (OrderStatus.CANCELLED, Decimal("0.4"), "not filled whole")
-
-    paper.liquidity = {}
-    paper.place_order(market(FillSide.BUY, "0.6"))
-    paper.liquidity = {"BTC": Decimal("0.4")}
-    paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "1", "95", reduce_only=True, client_order_id="s1"))
-    source.prices["BTC"] = Decimal("94")
-
-    # Set off, a resting order goes on being filled until it is whole — even with the price back above.
-    assert paper.read_order("BTC", "s1").filled_quantity == Decimal("0.4")
-    source.prices["BTC"] = Decimal("96")
-    assert paper.read_order("BTC", "s1").filled_quantity == Decimal("0.8")
-    last = paper.read_order("BTC", "s1")
-    assert (last.status, last.filled_quantity) == (OrderStatus.FILLED, Decimal("1"))
-    assert [fill.quantity for fill in paper.read_fills(datetime(2026, 1, 1, tzinfo=UTC)) if fill.client_order_id == "s1"] == [Decimal("0.4"), Decimal("0.4"), Decimal("0.2")]
-
-
 def test_a_market_halted_takes_no_order_and_executes_none() -> None:
     paper, source, _ = make()
     paper.place_order(market(FillSide.BUY, "1"))
@@ -110,6 +87,17 @@ def test_a_market_halted_takes_no_order_and_executes_none() -> None:
 
     paper.halted.discard("BTC")
     assert paper.read_order("BTC", "s1").status is OrderStatus.FILLED
+
+
+def test_a_market_settled_closes_a_short_and_both_sides_of_an_account_holding_them() -> None:
+    paper, _, _ = make(position_mode=PositionMode.HEDGE)
+    paper.place_order(market(FillSide.BUY, "2", position_side=PositionSide.LONG))
+    paper.place_order(market(FillSide.SELL, "1", position_side=PositionSide.SHORT))
+
+    settled = paper.settle_market("BTC", Decimal("90"))
+
+    assert [(fill.side, fill.quantity, fill.realized_pnl) for fill in settled] == [(FillSide.SELL, Decimal("2"), Decimal("-20")), (FillSide.BUY, Decimal("1"), Decimal("10"))]
+    assert paper.read_positions() == []
 
 
 def test_a_market_settled_closes_what_is_held_there_and_takes_its_orders_off() -> None:
@@ -133,17 +121,6 @@ def test_a_market_settled_closes_what_is_held_there_and_takes_its_orders_off() -
     assert [fill.settlement for fill in paper.read_fills(clock.now)] == [False, False, True]
 
 
-def test_a_market_settled_closes_a_short_and_both_sides_of_an_account_holding_them() -> None:
-    paper, _, _ = make(position_mode=PositionMode.HEDGE)
-    paper.place_order(market(FillSide.BUY, "2", position_side=PositionSide.LONG))
-    paper.place_order(market(FillSide.SELL, "1", position_side=PositionSide.SHORT))
-
-    settled = paper.settle_market("BTC", Decimal("90"))
-
-    assert [(fill.side, fill.quantity, fill.realized_pnl) for fill in settled] == [(FillSide.SELL, Decimal("2"), Decimal("-20")), (FillSide.BUY, Decimal("1"), Decimal("10"))]
-    assert paper.read_positions() == []
-
-
 def test_a_market_settled_where_nothing_is_held_changes_nothing() -> None:
     ledger = InMemoryPaperLedger()
     paper, _, clock = make(ledger=ledger)
@@ -155,6 +132,29 @@ def test_a_market_settled_where_nothing_is_held_changes_nothing() -> None:
     paper.place_order(market(FillSide.BUY, "5", symbol="ETH"))
     assert paper.settle_market("BTC", Decimal("104")) == []
     assert len(paper.read_fills(clock.now)) == 1
+
+
+def test_a_market_taking_less_than_asked_fills_an_order_in_pieces() -> None:
+    paper, source, _ = make(liquidity={"BTC": Decimal("0.4")})
+
+    bought = paper.place_order(market(FillSide.BUY, "1"))
+
+    # At the market, what the book does not take is dropped.
+    assert (bought.status, bought.filled_quantity, bought.reason) == (OrderStatus.CANCELLED, Decimal("0.4"), "not filled whole")
+
+    paper.liquidity = {}
+    paper.place_order(market(FillSide.BUY, "0.6"))
+    paper.liquidity = {"BTC": Decimal("0.4")}
+    paper.place_order(trigger(OrderType.STOP_MARKET, FillSide.SELL, "1", "95", reduce_only=True, client_order_id="s1"))
+    source.prices["BTC"] = Decimal("94")
+
+    # Set off, a resting order goes on being filled until it is whole — even with the price back above.
+    assert paper.read_order("BTC", "s1").filled_quantity == Decimal("0.4")
+    source.prices["BTC"] = Decimal("96")
+    assert paper.read_order("BTC", "s1").filled_quantity == Decimal("0.8")
+    last = paper.read_order("BTC", "s1")
+    assert (last.status, last.filled_quantity) == (OrderStatus.FILLED, Decimal("1"))
+    assert [fill.quantity for fill in paper.read_fills(datetime(2026, 1, 1, tzinfo=UTC)) if fill.client_order_id == "s1"] == [Decimal("0.4"), Decimal("0.4"), Decimal("0.2")]
 
 
 def test_a_replacement_refused_leaves_the_old_order_resting() -> None:
